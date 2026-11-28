@@ -13,6 +13,14 @@ export interface McpConnectionStatus {
     name: string;
     busy: boolean;
     message: string;
+    phase?:
+      | 'starting'
+      | 'awaiting-browser'
+      | 'completing'
+      | 'checking'
+      | 'complete'
+      | 'failed'
+      | 'cancelled';
     awaitingRedirect?: boolean;
   } | null;
 }

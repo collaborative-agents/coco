@@ -1,5 +1,12 @@
 import '@testing-library/jest-dom';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import McpSettings from './McpSettings';
 import type { McpConnectionStatus } from '../../../shared/mcp';
 
@@ -69,7 +76,7 @@ test('adds and saves a remote connection, tests tools, signs in, and disables it
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled(),
   );
   fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
-  expect(await screen.findByText('figma: Signed in.')).toBeInTheDocument();
+  expect(await screen.findByText('Figma: Signed in.')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Disable' }));
   await waitFor(() =>
     expect(screen.getByRole('button', { name: 'Enable' })).toBeEnabled(),
@@ -78,6 +85,59 @@ test('adds and saves a remote connection, tests tools, signs in, and disables it
   expect(
     screen.getByRole('button', { name: 'Test connection' }),
   ).toBeDisabled();
+});
+
+test('browses many tools with individually collapsed descriptions', async () => {
+  const description = 'Generate a screenshot for a selected node. '.repeat(80);
+  const tools = [
+    { name: 'get_screenshot', description },
+    ...Array.from({ length: 49 }, (_, index) => ({
+      name: `design_tool_${index}`,
+      description:
+        index === 0 ? 'Inspect component properties' : 'Read design data',
+    })),
+  ];
+  const state: McpConnectionStatus = {
+    configuration: '{"mcpServers":{}}',
+    servers: [
+      {
+        name: 'figma',
+        enabled: true,
+        transport: 'http',
+        target: 'https://mcp.figma.com/mcp',
+        state: 'connected',
+        tools,
+      },
+    ],
+    login: null,
+  };
+  (window as any).electron = {
+    ipcRenderer: { invoke: jest.fn(async () => state) },
+  };
+  render(<McpSettings />);
+  const toggle = await screen.findByRole('button', {
+    name: 'Connected · 50 tools',
+  });
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  fireEvent.click(toggle);
+  const panel = screen.getByRole('region', { name: 'Figma tools' });
+  expect(panel.id).toBe(toggle.getAttribute('aria-controls'));
+  const screenshot = within(panel)
+    .getByText('get_screenshot')
+    .closest('details')!;
+  expect(screenshot).not.toHaveAttribute('open');
+  const fullDescription = screenshot.querySelector('p')!;
+  expect(fullDescription).not.toBeVisible();
+  fireEvent.click(within(screenshot).getByText('get_screenshot'));
+  expect(fullDescription).toBeVisible();
+  expect(fullDescription.textContent).toBe(description);
+  expect(within(panel).queryByRole('searchbox')).not.toBeInTheDocument();
+  expect(within(panel).getByText('design_tool_0')).toBeVisible();
+  expect(within(panel).getByRole('status')).toHaveTextContent('50 tools');
+  fireEvent.click(toggle);
+  expect(
+    screen.queryByRole('region', { name: 'Figma tools' }),
+  ).not.toBeInTheDocument();
 });
 
 test('an invalid draft stays editable and blocks saved-connection actions', async () => {
@@ -134,6 +194,10 @@ test('a pending sign-in accepts a private callback URL and unlocks controls afte
   );
   (window as any).electron = { ipcRenderer: { invoke } };
   render(<McpSettings />);
+  expect(await screen.findByText('Sign in to Figma')).toBeVisible();
+  const recovery = screen.getByText('Having trouble returning to Coco?');
+  expect(recovery.closest('details')).not.toHaveAttribute('open');
+  fireEvent.click(recovery);
   const callback = await screen.findByLabelText('Authorization callback URL');
   expect(callback).toHaveAttribute('type', 'password');
   expect(
@@ -154,6 +218,87 @@ test('a pending sign-in accepts a private callback URL and unlocks controls afte
   expect(
     screen.queryByLabelText('Authorization callback URL'),
   ).not.toBeInTheDocument();
+});
+
+test('browser sign-in refreshes on return and finishes through polling without restarting', async () => {
+  jest.useFakeTimers();
+  let state: McpConnectionStatus = {
+    configuration:
+      '{"mcpServers":{"figma":{"url":"https://mcp.figma.com/mcp"}}}',
+    servers: [
+      {
+        name: 'figma',
+        target: 'https://mcp.figma.com/mcp',
+        transport: 'http',
+        enabled: true,
+        state: 'needs-auth',
+        tools: [],
+      },
+    ],
+    login: {
+      name: 'figma',
+      busy: true,
+      phase: 'awaiting-browser',
+      message: 'Complete sign-in in your browser.',
+    },
+  };
+  const invoke = jest.fn(async () => state);
+  (window as any).electron = { ipcRenderer: { invoke } };
+  const view = render(<McpSettings />);
+  try {
+    await act(async () => {});
+    expect(screen.getByText('Waiting for sign-in')).toBeVisible();
+    state = {
+      ...state,
+      servers: [{ ...state.servers[0], state: 'signed-in' }],
+      login: {
+        name: 'figma',
+        busy: true,
+        phase: 'checking',
+        message: 'Signed in. Checking tools…',
+      },
+    };
+    await act(async () => {
+      fireEvent(window, new Event('focus'));
+    });
+    expect(screen.getByText('Signed in to Figma')).toBeVisible();
+    expect(screen.getByText('Checking available tools…')).toBeVisible();
+    expect(
+      screen.queryByRole('button', { name: 'Cancel sign-in' }),
+    ).not.toBeInTheDocument();
+    state = {
+      ...state,
+      servers: [
+        {
+          ...state.servers[0],
+          state: 'connected',
+          tools: [{ name: 'design', description: 'Read a design' }],
+        },
+      ],
+      login: {
+        name: 'figma',
+        busy: false,
+        phase: 'complete',
+        message: 'Signed in and connected.',
+      },
+    };
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+    expect(screen.getByText('Signed in and connected.')).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Connected · 1 tool' }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Test connection' }),
+    ).toBeEnabled();
+    expect(
+      screen.queryByText('Checking available tools…'),
+    ).not.toBeInTheDocument();
+  } finally {
+    view.unmount();
+    jest.useRealTimers();
+  }
 });
 
 test('Connect preserves custom entries and starts authorization when required', async () => {

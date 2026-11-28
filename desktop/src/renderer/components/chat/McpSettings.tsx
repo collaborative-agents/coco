@@ -2,6 +2,7 @@ import ActionTooltip from './ActionTooltip';
 import { presets } from './mcp-catalog';
 import { useEffect, useState } from 'react';
 import type { McpConnectionStatus } from '../../../shared/mcp';
+import './McpSettings.css';
 
 const emptyConfiguration = '{\n  "mcpServers": {}\n}';
 
@@ -59,6 +60,45 @@ function ConnectionIcon({ name }: { name: keyof typeof connectionIcons }) {
   );
 }
 
+function ConnectionTools({
+  name,
+  id,
+  tools,
+}: {
+  name: string;
+  id: string;
+  tools: McpConnectionStatus['servers'][number]['tools'];
+}) {
+  return (
+    <section className="mcp-tools" id={id} aria-label={`${name} tools`}>
+      <div className="mcp-tools-header">
+        <strong>Available tools</strong>
+        <span role="status">
+          {tools.length} {tools.length === 1 ? 'tool' : 'tools'}
+        </span>
+      </div>
+      <div
+        className="mcp-tools-list"
+        role="region"
+        aria-label="Tool descriptions"
+        tabIndex={0}
+      >
+        {tools.map((tool) => (
+          <details className="mcp-tool" key={tool.name}>
+            <summary aria-label={tool.name}>
+              <span className="mcp-tool-name">{tool.name}</span>
+              <span className="mcp-tool-preview" aria-hidden="true">
+                {tool.description || 'No description provided.'}
+              </span>
+            </summary>
+            <p>{tool.description || 'No description provided.'}</p>
+          </details>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export default function McpSettings() {
   const [status, setStatus] = useState<McpConnectionStatus | null>(null);
   const [draft, setDraft] = useState(emptyConfiguration);
@@ -99,9 +139,8 @@ export default function McpSettings() {
   }, []);
 
   useEffect(() => {
-    if (!status?.login?.busy) return undefined;
     let active = true;
-    const timer = setInterval(() => {
+    const refresh = () => {
       invoke('status')
         .then((next) => {
           if (active) setStatus(next);
@@ -109,10 +148,13 @@ export default function McpSettings() {
         .catch((reason) => {
           if (active) setError(reason.message);
         });
-    }, 1000);
+    };
+    const timer = status?.login?.busy ? setInterval(refresh, 1000) : undefined;
+    window.addEventListener('focus', refresh);
     return () => {
       active = false;
       clearInterval(timer);
+      window.removeEventListener('focus', refresh);
     };
   }, [status?.login?.busy]);
 
@@ -222,6 +264,24 @@ export default function McpSettings() {
     if (group) group.push(preset);
     else groups.set(preset.category, [preset]);
   }
+  const login = status?.login;
+  const loginTarget = status?.servers.find(
+    (server) => server.name === login?.name,
+  )?.target;
+  const loginPreset = presets.find((preset) => preset.url === loginTarget);
+  const loginName = loginPreset?.title ?? login?.name;
+  const signedIn = login?.phase === 'checking' || login?.phase === 'complete';
+  const loginProgress =
+    login?.phase === 'starting'
+      ? 'Opening sign-in…'
+      : login?.phase === 'completing'
+        ? 'Completing sign-in…'
+        : login?.phase === 'checking'
+          ? 'Checking available tools…'
+          : 'Waiting for sign-in';
+  const figmaRegistrationDenied =
+    loginTarget === 'https://mcp.figma.com/mcp' &&
+    /dynamic client registration.*403/i.test(login?.message ?? '');
   const disabled = busy || Boolean(status?.login?.busy);
   return (
     <section
@@ -234,42 +294,102 @@ export default function McpSettings() {
           Manage the MCP servers available in Coco chat.
         </p>
       </header>
-      {status?.login && (
-        <p role="status">
-          {status.login.name}: {status.login.message}
-        </p>
-      )}
-      {status?.login?.busy && (
-        <button type="button" disabled={busy} onClick={() => action('cancel')}>
-          Cancel sign-in
-        </button>
-      )}
-      {status?.login?.busy && status.login.awaitingRedirect && (
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            const url = redirectUrl;
-            setRedirectUrl('');
-            void action('complete-redirect', { url });
-          }}
-        >
-          <p className="settings-note">
-            If your browser cannot return to Coco, copy its final localhost URL
-            after authorizing and paste it here. Keep this URL private.
+      {figmaRegistrationDenied ? (
+        <div className="mcp-login-notice" role="alert">
+          <strong>Figma declined this connection</strong>
+          <p>
+            Figma requires an approved MCP client. To use its remote tools now,
+            open a client in the Figma MCP catalog.
           </p>
-          <label htmlFor="mcp-redirect">Authorization callback URL</label>
-          <input
-            id="mcp-redirect"
-            type="password"
-            autoComplete="off"
-            value={redirectUrl}
-            onChange={(event) => setRedirectUrl(event.target.value)}
-            disabled={busy}
-          />
-          <button type="submit" disabled={busy || !redirectUrl.trim()}>
-            Complete sign-in
-          </button>
-        </form>
+          <details>
+            <summary>Technical details</summary>
+            <p>{login?.message}</p>
+          </details>
+        </div>
+      ) : login && (login.busy || signedIn) ? (
+        <div className="mcp-auth-card" data-signed-in={signedIn}>
+          <div className="mcp-auth-header">
+            <span
+              className="mcp-mark"
+              data-service={loginPreset?.id}
+              aria-hidden="true"
+            >
+              {loginName?.[0]}
+            </span>
+            <div className="mcp-auth-copy" role="status">
+              <strong>
+                {signedIn
+                  ? `Signed in to ${loginName}`
+                  : `Sign in to ${loginName}`}
+              </strong>
+              <p>
+                {signedIn
+                  ? 'You can close the browser tab. Your sign-in is saved.'
+                  : 'Finish signing in in your browser, then return to Coco.'}
+              </p>
+              {login.busy ? (
+                <span className="mcp-auth-status">
+                  <span className="mcp-auth-spinner" aria-hidden="true" />
+                  {loginProgress}
+                </span>
+              ) : (
+                <span className="mcp-auth-status">{login.message}</span>
+              )}
+            </div>
+            {!signedIn && (
+              <button
+                className="mcp-auth-button"
+                type="button"
+                disabled={busy}
+                onClick={() => action('cancel')}
+              >
+                Cancel sign-in
+              </button>
+            )}
+          </div>
+          {!signedIn && login.awaitingRedirect && (
+            <details className="mcp-auth-recovery">
+              <summary>Having trouble returning to Coco?</summary>
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const url = redirectUrl;
+                  setRedirectUrl('');
+                  void action('complete-redirect', { url });
+                }}
+              >
+                <p id="mcp-redirect-help">
+                  After authorizing, copy the final localhost URL from your
+                  browser and paste it below. Keep this URL private.
+                </p>
+                <label htmlFor="mcp-redirect">Authorization callback URL</label>
+                <input
+                  id="mcp-redirect"
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-describedby="mcp-redirect-help"
+                  value={redirectUrl}
+                  onChange={(event) => setRedirectUrl(event.target.value)}
+                  disabled={busy}
+                />
+                <button
+                  className="mcp-auth-button mcp-auth-primary"
+                  type="submit"
+                  disabled={busy || !redirectUrl.trim()}
+                >
+                  Complete sign-in
+                </button>
+              </form>
+            </details>
+          )}
+        </div>
+      ) : (
+        login && (
+          <p className="mcp-login-notice" role="status">
+            {loginName}: {login.message}
+          </p>
+        )
       )}
       {!custom && message && <p role="status">{message}</p>}
       {!custom && error && (
@@ -309,14 +429,20 @@ export default function McpSettings() {
               <div className="mcp-controls">
                 <button
                   className="mcp-state"
+                  type="button"
                   data-state={server.state}
                   disabled={!server.tools.length}
                   aria-expanded={
                     server.tools.length ? toolsFor === server.name : undefined
                   }
+                  aria-controls={
+                    server.tools.length ? `mcp-tools-${server.name}` : undefined
+                  }
                   title={
                     server.tools.length
-                      ? 'Show available tools'
+                      ? toolsFor === server.name
+                        ? 'Hide available tools'
+                        : 'Show available tools'
                       : 'Last connection check'
                   }
                   onClick={() =>
@@ -326,6 +452,20 @@ export default function McpSettings() {
                   {stateLabels[server.state] ?? server.state}
                   {server.state === 'connected' &&
                     ` · ${server.tools.length} ${server.tools.length === 1 ? 'tool' : 'tools'}`}
+                  {server.tools.length > 0 && (
+                    <svg
+                      className="mcp-tools-chevron"
+                      width="12"
+                      height="12"
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      aria-hidden="true"
+                    >
+                      <path d="m4 6 4 4 4-4" />
+                    </svg>
+                  )}
                 </button>
                 <div
                   className="mcp-row-actions"
@@ -422,13 +562,11 @@ export default function McpSettings() {
             </div>
             {server.error && <p className="settings-error">{server.error}</p>}
             {server.tools.length > 0 && toolsFor === server.name && (
-              <ul>
-                {server.tools.map((tool) => (
-                  <li key={tool.name}>
-                    <strong>{tool.name}</strong> — {tool.description}
-                  </li>
-                ))}
-              </ul>
+              <ConnectionTools
+                name={preset?.title ?? server.name}
+                id={`mcp-tools-${server.name}`}
+                tools={server.tools}
+              />
             )}
           </article>
         );

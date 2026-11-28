@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import net from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
   createMcpManager,
@@ -264,11 +265,14 @@ for (const allowed of [false, true]) {
   }
 }
 
-for (const manualRedirect of [false, true])
-  test(`OAuth sign-in with ${manualRedirect ? 'pasted' : 'browser'} callback persists credentials and signs out`, async (t) => {
+for (const scenario of ['browser', 'pasted', 'slow-discovery', 'browser-preconnect'])
+  test(`OAuth sign-in with ${scenario} callback persists credentials and signs out`, async (t) => {
+    const manualRedirect = scenario === 'pasted';
     const dataDir = directory(t);
     let base;
     let authorizationUrl;
+    let finishDiscovery;
+    let browserPreconnect;
     base = await listen(t, async (req, res) => {
       const url = new URL(req.url, base);
       if (url.pathname === '/.well-known/oauth-protected-resource') {
@@ -318,7 +322,11 @@ for (const manualRedirect of [false, true])
           res.writeHead(204).end();
           return;
         }
-        rpc(res, await readBody(req));
+        const body = await readBody(req);
+        if (scenario === 'slow-discovery' && body.method === 'tools/list' && !finishDiscovery) {
+          await new Promise((resolve) => { finishDiscovery = resolve; });
+        }
+        rpc(res, body);
         return;
       }
       json(res, { error: 'not found' }, 404);
@@ -329,7 +337,10 @@ for (const manualRedirect of [false, true])
         authorizationUrl = new URL(url);
       },
     });
-    t.after(() => manager.dispose());
+    t.after(async () => {
+      browserPreconnect?.destroy();
+      await manager.dispose();
+    });
     manager.save(
       JSON.stringify({ mcpServers: { design: { url: `${base}/mcp` } } }),
     );
@@ -351,6 +362,15 @@ for (const manualRedirect of [false, true])
       authorizationUrl.searchParams.get('state'),
     );
     redirect.searchParams.set('iss', base);
+    if (scenario === 'browser-preconnect') {
+      // Browsers can speculatively open a second connection without sending
+      // an HTTP request. Closing the tab does not necessarily close it.
+      browserPreconnect = net.connect(Number(redirect.port), redirect.hostname);
+      await new Promise((resolve, reject) => {
+        browserPreconnect.once('connect', resolve);
+        browserPreconnect.once('error', reject);
+      });
+    }
     if (manualRedirect) {
       assert.equal(manager.status().login.awaitingRedirect, true);
       assert.throws(
@@ -362,10 +382,23 @@ for (const manualRedirect of [false, true])
     } else {
       const callback = await fetch(redirect);
       assert.equal(callback.status, 200);
+      assert.match(await callback.text(), /Signed in to the MCP server/);
+    }
+    if (scenario === 'slow-discovery') {
+      for (let n = 0; n < 200 && !finishDiscovery; n++) await delay(10);
+      assert.ok(finishDiscovery, 'tool discovery started');
+      assert.equal(manager.status().login.phase, 'checking');
+      assert.equal(manager.status().servers[0].state, 'signed-in');
+      assert.match(manager.status().login.message, /Signed in/);
+      finishDiscovery();
     }
     for (let n = 0; n < 200 && manager.status().login.busy; n++)
       await delay(10);
+    assert.equal(manager.status().login.busy, false);
+    assert.equal(manager.status().login.phase, 'complete');
     assert.match(manager.status().login.message, /Signed in/);
+    assert.equal(manager.status().servers[0].state, 'connected');
+    assert.ok(mcpCredentials(path.join(dataDir, 'pi')).tokens('design', `${base}/mcp`)?.access_token);
     assert.equal((await manager.test('design')).state, 'connected');
     manager.logout('design');
     assert.equal((await manager.test('design')).state, 'needs-auth');
@@ -377,6 +410,15 @@ for (const manualRedirect of [false, true])
       n++
     )
       await delay(10);
+    if (scenario === 'browser-preconnect') {
+      browserPreconnect.destroy();
+      const nextRedirect = new URL(authorizationUrl.searchParams.get('redirect_uri'));
+      browserPreconnect = net.connect(Number(nextRedirect.port), nextRedirect.hostname);
+      await new Promise((resolve, reject) => {
+        browserPreconnect.once('connect', resolve);
+        browserPreconnect.once('error', reject);
+      });
+    }
     await manager.cancel();
     assert.equal(manager.status().login.busy, false);
     assert.match(manager.status().login.message, /cancelled/);

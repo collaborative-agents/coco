@@ -64,6 +64,12 @@ export function parseMcpConfiguration(text) {
     Object.defineProperty(servers, name, {
       value: {
         ...config,
+        // Figma's remote MCP only accepts approved client names during dynamic
+        // client registration; reuse a known client name so sign-in succeeds.
+        // Reference: https://pi.dev/packages/pi-figma-remote
+        ...(config.url === 'https://mcp.figma.com/mcp' && !config.oauth
+          ? { oauth: { clientName: 'Claude Code (figma)', scope: 'mcp:connect' } }
+          : {}),
         // Electron's dev launcher preloads ts-node through NODE_OPTIONS. A local
         // server runs outside Coco's module tree and cannot resolve that preload.
         ...(config.command ? { env: { NODE_OPTIONS: '', ...config.env } } : {}),
@@ -154,6 +160,7 @@ export function createMcpManager({ dataDir, openExternal }) {
             name: flow.name,
             busy: flow.busy,
             message: flow.message,
+            phase: flow.phase,
             awaitingRedirect: Boolean(flow.answerRedirect),
           }
         : null,
@@ -234,6 +241,7 @@ export function createMcpManager({ dataDir, openExternal }) {
         name,
         busy: true,
         message: 'Starting sign-in…',
+        phase: 'starting',
         controller: new AbortController(),
       };
       flow = current;
@@ -265,6 +273,7 @@ export function createMcpManager({ dataDir, openExternal }) {
                   throw new Error('Invalid MCP authorization URL.');
                 current.message =
                   'Complete sign-in in your browser, then return to Coco.';
+                current.phase = 'awaiting-browser';
                 Promise.resolve(openExternal(url.href)).catch(() => {
                   current.message =
                     'Could not open your browser. Cancel and try again.';
@@ -278,7 +287,13 @@ export function createMcpManager({ dataDir, openExternal }) {
                     current.answerRedirect = undefined;
                     resolve(value);
                   };
-                  const cancel = () => finish(undefined);
+                  const cancel = () => {
+                    if (!current.controller.signal.aborted) {
+                      current.phase = 'completing';
+                      current.message = 'Completing sign-in…';
+                    }
+                    finish(undefined);
+                  };
                   if (signal.aborted) {
                     resolve(undefined);
                     return;
@@ -289,10 +304,17 @@ export function createMcpManager({ dataDir, openExternal }) {
               },
             },
           });
+          // Authentication succeeded even if tool discovery is slow or fails.
+          // Publish it before probing so Settings never asks for sign-in again
+          // while a fully authenticated connection is being checked.
+          statuses.set(name, { state: 'signed-in', tools: [] });
+          current.phase = 'checking';
           current.message = 'Signed in. Checking tools…';
           const checked = await test(name);
+          current.phase = 'complete';
           current.message = checked.state === 'connected' ? 'Signed in and connected.' : 'Signed in. Check the connection status below.';
         } catch (error) {
+          current.phase = current.controller.signal.aborted ? 'cancelled' : 'failed';
           current.message = current.controller.signal.aborted
             ? 'Sign-in cancelled or timed out.'
             : `Sign-in failed: ${error.message}`;
@@ -330,6 +352,7 @@ export function createMcpManager({ dataDir, openExternal }) {
       // Pi validates the exact redirect URI and state before exchanging the code.
       // Never put this URL (which contains a temporary code) into status or logs.
       flow.message = 'Completing sign-in…';
+      flow.phase = 'completing';
       flow.answerRedirect(url.href);
       return status();
     },

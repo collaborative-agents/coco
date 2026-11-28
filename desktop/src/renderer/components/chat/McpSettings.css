@@ -1,0 +1,260 @@
+.mcp-auth-card {
+  margin-top: 20px;
+  border: 1px solid var(--coco-color-accent-border);
+  border-radius: 12px;
+  background: var(--coco-color-surface-subtle);
+  overflow: hidden;
+  font-size: var(--coco-text-secondary);
+  line-height: var(--coco-leading-body);
+}
+
+.mcp-auth-header {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 18px;
+}
+
+.mcp-auth-copy {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mcp-auth-card[data-signed-in='true'] {
+  border-color: var(--coco-color-border);
+}
+
+.mcp-auth-card[data-signed-in='true'] .mcp-auth-status {
+  color: var(--coco-color-text-secondary);
+}
+
+.mcp-auth-copy strong {
+  font-size: var(--coco-text-control);
+  font-weight: 600;
+}
+
+.mcp-auth-copy p {
+  margin: 4px 0 10px;
+  color: var(--coco-color-text-secondary);
+}
+
+.mcp-auth-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--coco-color-primary);
+  font-size: var(--coco-text-caption);
+}
+
+.mcp-auth-spinner {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--coco-color-accent-border);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: mcp-auth-spin 1s linear infinite;
+}
+
+@keyframes mcp-auth-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mcp-auth-spinner {
+    animation: none;
+  }
+}
+
+.mcp-auth-button {
+  min-height: 36px;
+  padding: 7px 12px;
+  border: 1px solid var(--coco-color-border);
+  border-radius: 8px;
+  background: var(--coco-color-surface);
+  color: var(--coco-color-text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.mcp-auth-button:hover:not(:disabled) {
+  background: var(--coco-color-surface-muted);
+}
+
+.mcp-auth-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.mcp-auth-recovery {
+  padding: 12px 18px;
+  border-top: 1px solid var(--coco-color-border);
+}
+
+.mcp-auth-recovery summary {
+  color: var(--coco-color-text-secondary);
+  cursor: pointer;
+}
+
+.mcp-auth-recovery form {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.mcp-auth-recovery p {
+  margin: 0 0 4px;
+  color: var(--coco-color-text-secondary);
+}
+
+.mcp-auth-recovery input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--coco-color-border);
+  border-radius: 8px;
+  background: var(--coco-color-surface);
+  color: inherit;
+  font: inherit;
+}
+
+.mcp-auth-recovery .mcp-auth-primary {
+  justify-self: start;
+  background: var(--coco-color-primary);
+  border-color: var(--coco-color-primary);
+  color: var(--coco-color-surface);
+}
+
+.mcp-auth-recovery .mcp-auth-primary:hover:not(:disabled) {
+  background: var(--coco-color-primary-hover);
+}
+
+.mcp-tools-chevron {
+  flex-shrink: 0;
+}
+
+.mcp-controls .mcp-state[aria-expanded] {
+  white-space: nowrap;
+}
+
+.mcp-state[aria-expanded='true'] .mcp-tools-chevron {
+  transform: rotate(180deg);
+}
+
+.mcp-tools {
+  padding: 16px;
+  border-top: 1px solid var(--coco-color-border);
+  background: var(--coco-color-surface-subtle);
+  font-size: var(--coco-text-secondary);
+  line-height: var(--coco-leading-body);
+}
+
+.mcp-tools-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.mcp-tools-header strong {
+  font-weight: 600;
+}
+
+.mcp-tools-header > span {
+  font-size: var(--coco-text-caption);
+  color: var(--coco-color-text-muted);
+}
+
+.mcp-tools-list {
+  max-height: clamp(180px, 45vh, 360px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  margin-top: 10px;
+}
+
+.mcp-tools .mcp-tool {
+  margin: 0;
+  border-bottom: 1px solid var(--coco-color-border);
+}
+
+.mcp-tools .mcp-tool:last-child {
+  border-bottom: 0;
+}
+
+.mcp-tools .mcp-tool summary {
+  position: relative;
+  display: grid;
+  gap: 4px;
+  padding: 12px 24px 12px 4px;
+  border-radius: 4px;
+  list-style: none;
+  font-size: inherit;
+  cursor: pointer;
+}
+
+.mcp-tool summary::-webkit-details-marker {
+  display: none;
+}
+
+.mcp-tool summary::after {
+  content: '';
+  position: absolute;
+  right: 7px;
+  top: 19px;
+  width: 5px;
+  height: 5px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg);
+  color: var(--coco-color-text-muted);
+}
+
+.mcp-tool[open] summary::after {
+  transform: rotate(225deg);
+}
+
+.mcp-tools .mcp-tool[open] summary {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--coco-color-surface-subtle);
+}
+
+.mcp-tool summary:hover {
+  background: var(--coco-color-surface-muted);
+}
+
+.mcp-tool-name {
+  font-family: var(--coco-font-mono);
+  font-size: var(--coco-text-caption);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.mcp-tool-preview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  overflow: hidden;
+  color: var(--coco-color-text-muted);
+}
+
+.mcp-tool[open] .mcp-tool-preview {
+  display: none;
+}
+
+.mcp-tools .mcp-tool > p {
+  max-width: 80ch;
+  margin: 0;
+  padding: 0 24px 14px 4px;
+  color: var(--coco-color-text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
