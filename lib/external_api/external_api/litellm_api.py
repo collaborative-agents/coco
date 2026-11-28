@@ -65,6 +65,8 @@ def get_litellm_completion(
     on_reasoning_chunk: Callable[[str], None] | None = None,
     tools: list[dict[str, Any]] | None = None,
     tool_choice: str | dict[str, Any] | None = None,
+    stream_read_timeout: float | None = None,
+    on_stream_progress: Callable[[], None] | None = None,
 ) -> tuple[LiteLLMMessage, TokenUsage]:
     """
     Get completion from LiteLLM API.
@@ -121,6 +123,8 @@ def get_litellm_completion(
     if tool_choice is not None:
         kwargs["tool_choice"] = tool_choice
 
+    if stream and stream_read_timeout is not None:
+        kwargs.update(timeout=stream_read_timeout, max_retries=0, num_retries=0)
     response = completion(**kwargs)
     template_options = (extra_body or {}).get("chat_template_kwargs", {})
     parser = (
@@ -160,6 +164,10 @@ def get_litellm_completion(
                 ),
                 None,
             )
+            if on_stream_progress and (
+                content or reasoning or getattr(delta, "tool_calls", None)
+            ):
+                on_stream_progress()
             if reasoning:
                 structured_reasoning = True
                 emit({"reasoning_content": reasoning})

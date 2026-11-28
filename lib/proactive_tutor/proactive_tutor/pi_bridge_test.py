@@ -1,4 +1,6 @@
 import json
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -132,6 +134,63 @@ def test_completion_failure_is_reported_in_stream(bridge, monkeypatch):
     response = client.post("/agent/v1/chat/completions", json={"messages": []})
     assert "Provider unavailable" in response.text
     assert '"error"' in response.text
+
+
+@pytest.mark.parametrize("partial", ["", "Partial reply"])
+def test_idle_model_ends_turn_and_next_request_can_succeed(
+    bridge, monkeypatch, partial
+):
+    client, _, _ = bridge
+    client.headers["Authorization"] = "Bearer secret"
+    release = threading.Event()
+
+    def stalled(messages, **kwargs):
+        kwargs["on_chunk"](partial)
+        release.wait(5)
+        kwargs["on_chunk"]("late result")
+        return LiteLLMMessage(role="assistant"), {}
+
+    monkeypatch.setattr(pi_bridge, "MODEL_IDLE_SECONDS", 0.05)
+    monkeypatch.setattr(pi_bridge, "chat_completion", stalled)
+    with client:
+        try:
+            response = client.post("/agent/v1/chat/completions", json={"messages": []})
+            assert "Retry your message" in response.text
+            assert response.text.endswith("data: [DONE]\n\n")
+            assert "late result" not in response.text
+            monkeypatch.setattr(
+                pi_bridge,
+                "chat_completion",
+                lambda *a, **kw: (LiteLLMMessage(role="assistant"), {}),
+            )
+            retry = client.post("/agent/v1/chat/completions", json={"messages": []})
+            assert '"finish_reason": "stop"' in retry.text
+        finally:
+            release.set()
+
+
+def test_tool_stream_progress_extends_idle_deadline(bridge, monkeypatch):
+    client, _, _ = bridge
+    client.headers["Authorization"] = "Bearer secret"
+
+    def generating_tool(messages, **kwargs):
+        for _ in range(12):
+            time.sleep(0.1)
+            kwargs["on_stream_progress"]()
+        return LiteLLMMessage(
+            role="assistant",
+            tool_calls=[
+                ToolCall(
+                    id="call-1", function=FunctionCall(name="read", arguments="{}")
+                )
+            ],
+        ), {}
+
+    monkeypatch.setattr(pi_bridge, "MODEL_IDLE_SECONDS", 0.5)
+    monkeypatch.setattr(pi_bridge, "chat_completion", generating_tool)
+    response = client.post("/agent/v1/chat/completions", json={"messages": []})
+    assert '"finish_reason": "tool_calls"' in response.text
+    assert '"error"' not in response.text
 
 
 def test_execution_sessions_isolate_model_task_history_and_turns(bridge):

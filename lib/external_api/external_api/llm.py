@@ -415,6 +415,8 @@ def _chat_completion_provider(
     on_reasoning_chunk: Callable[[str], None] | None = None,
     tools: list[dict[str, Any]] | None = None,
     tool_choice: str | dict[str, Any] | None = None,
+    stream_read_timeout: float | None = None,
+    on_stream_progress: Callable[[], None] | None = None,
 ) -> tuple[LiteLLMMessage, TokenUsage]:
     """Run a completion, dispatching by ``model`` prefix (LM Studio, NV, OA,
     Tinfoil, LiteLLM)."""
@@ -545,6 +547,8 @@ def _chat_completion_provider(
         on_chunk=on_chunk,
         tools=tools,
         tool_choice=tool_choice,
+        stream_read_timeout=stream_read_timeout,
+        on_stream_progress=on_stream_progress,
     )
 
 
@@ -562,6 +566,8 @@ def chat_completion(
     on_reasoning_chunk: Callable[[str], None] | None = None,
     tools: list[dict[str, Any]] | None = None,
     tool_choice: str | dict[str, Any] | None = None,
+    stream_read_timeout: float | None = None,
+    on_stream_progress: Callable[[], None] | None = None,
 ) -> tuple[LiteLLMMessage, LLMCallMetrics]:
     """Run a completion and return a normalized response plus call metrics."""
     provider = _provider_for_model(model)
@@ -581,6 +587,8 @@ def chat_completion(
             on_chunk=on_chunk,
             tools=tools,
             tool_choice=tool_choice,
+            stream_read_timeout=stream_read_timeout,
+            on_stream_progress=on_stream_progress,
         )
     except Exception:
         # Preserve existing failure semantics. Callers only receive metrics for

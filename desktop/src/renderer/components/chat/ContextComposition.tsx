@@ -18,12 +18,13 @@ export default function ContextComposition({
 }) {
   const total = snapshot.estimatedTokens;
   const capacity = snapshot.reported?.contextWindow;
+  const used = snapshot.reported?.tokens;
   const scale = Math.max(total, capacity ?? 0, 1);
   return (
     <>
       <div className="context-total">
-        <strong>≈ {number(total)} tokens</strong>
-        {capacity ? ` / ${number(capacity)} configured capacity` : ''}
+        <strong>{used == null ? '≈ ' : ''}{number(used ?? total)} tokens</strong>
+        {capacity ? ` / ${number(capacity)} configured capacity · ${used == null ? '≈ ' : ''}${((used ?? total) * 100 / capacity).toFixed(1)}% used` : ''}
       </div>
       <div
         className="context-usage-bar"

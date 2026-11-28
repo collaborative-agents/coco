@@ -39,6 +39,10 @@ export default class AgentRuns {
     return [...this.requests.values()].some((request) => request.legacy);
   }
 
+  getContextUsage(sessionId: string) {
+    return this.harnesses.get(sessionId)?.getContextUsage() ?? null;
+  }
+
   get(sessionId: string) {
     let harness = this.harnesses.get(sessionId);
     if (!harness) {
