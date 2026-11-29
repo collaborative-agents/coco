@@ -79,6 +79,7 @@ test('bundled Cua skill is available without imports and can be explicitly overr
   expect(library.runtimeSkills().paths).toContain(path.join(bundled, 'browser'));
   expect(library.directory('browser')).toBe(path.join(bundled, 'browser'));
   const original = library.runtimeSkills();
+  expect(original.paths).toContain(path.join(bundled, 'connect-mcp'));
   expect(original.paths).toContain(path.join(bundled, 'cua-driver'));
   expect(library.directory('cua-driver')).toBe(
     path.join(bundled, 'cua-driver'),
