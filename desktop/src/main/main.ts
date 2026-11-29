@@ -6,6 +6,7 @@ import { PersonalizationScheduler } from './services/personalization-scheduler';
 import { DailyMemoryDraftService } from './services/daily-memory-drafts';
 import { searchObserverMemory } from './services/observer-memory-search';
 import ScreenHistorySettings from './services/screen-history-settings';
+import { readScreenHistoryImage, screenHistoryDir } from './services/screen-history-image';
 import { PersonalizationCenterService } from './services/personalization-center';
 import { EveningPersonalizationScheduler } from './services/evening-personalization-scheduler';
 import { applyAgentPreferences, observerPreferences, type AgentPreferencesInput } from './agent-preferences';
@@ -2757,6 +2758,10 @@ ipcMain.handle('set-screen-history-enabled', async (_event, input: { enabled?: u
 
 ipcMain.handle('search-observer-memory', async (_event, input: { question?: unknown } = {}) =>
   searchObserverMemory(input?.question, process.env.SENSING_PORT || '8080'),
+);
+
+ipcMain.handle('read-screen-history-image', async (_event, input: { path?: unknown } = {}) =>
+  readScreenHistoryImage(input?.path, screenHistoryDir(process.env, app.getPath('userData'))),
 );
 
 ipcMain.handle('get-observer-context', async (_event, input: { query?: string; offset?: number; groupBy?: string; group?: string; trail?: string[] } = {}) => {

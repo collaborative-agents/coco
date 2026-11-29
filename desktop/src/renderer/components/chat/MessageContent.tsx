@@ -13,6 +13,7 @@ import { parseGuidance, makeMessageId } from './message-format';
 import { S } from './styles';
 import './MessageContent.css';
 import ResponseCodeBlock from './ResponseCodeBlock';
+import { ScreenHistoryImage, isLocalScreenshotPath } from './ScreenHistoryImage';
 
 // A fenced code block with a Copy button that stays put while the code
 // scrolls sideways.
@@ -63,6 +64,12 @@ const markdownComponents: React.ComponentProps<typeof Markdown>['components'] =
     },
     pre({ node: _node, ...props }: any) {
       return <CodeBlock {...props} />;
+    },
+    img({ node: _node, src, alt, ...props }: any) {
+      // Saved screenshots are local files the renderer cannot load directly.
+      if (isLocalScreenshotPath(src))
+        return <ScreenHistoryImage path={src} alt={alt} />;
+      return <img src={src} alt={alt} {...props} />;
     },
   };
 
