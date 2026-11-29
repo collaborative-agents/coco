@@ -183,6 +183,8 @@ for (const allowed of [false, true]) {
         }
         const body = await readBody(req);
         if (req.url === '/mcp') {
+          if (body.method === 'resources/read')
+            assert.equal(body.params.uri, 'skill://figma/figma-use/SKILL.md');
           if (body.method === 'tools/call' || body.method === 'resources/read')
             calls++;
           rpc(res, body);
@@ -208,7 +210,7 @@ for (const allowed of [false, true]) {
                       name: toolName,
                       arguments: JSON.stringify(
                         resource
-                          ? { server: 'design', uri: 'design://frame/1' }
+                          ? { server: 'design', uri: 'skill://figma/figma-use/SKILL.md' }
                           : { title: 'Updated title' },
                       ),
                     },

@@ -109,6 +109,12 @@ export default function McpSettings() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [removedName, setRemovedName] = useState('');
+  useEffect(() => {
+    if (!removedName) return undefined;
+    const timer = window.setTimeout(() => setRemovedName(''), 5000);
+    return () => window.clearTimeout(timer);
+  }, [removedName]);
   const [name, setName] = useState('');
   const [transport, setTransport] = useState('http');
   const [target, setTarget] = useState('');
@@ -160,6 +166,7 @@ export default function McpSettings() {
 
   async function action(kind: string, payload = {}, success = '') {
     setBusy(true);
+    setRemovedName('');
     setError('');
     setMessage('');
     try {
@@ -190,6 +197,7 @@ export default function McpSettings() {
   async function connectPreset(preset: (typeof presets)[number]) {
     if (!status || dirty) return;
     setBusy(true);
+    setRemovedName('');
     setError('');
     setMessage(`Connecting to ${preset.title}…`);
     try {
@@ -397,7 +405,12 @@ export default function McpSettings() {
           {error}
         </p>
       )}
-      <h3 className="mcp-section-title">Your connections</h3>
+      <div className="mcp-connections-heading">
+        <h3 className="mcp-section-title">Your connections</h3>
+        <span role="status" className="mcp-removal-status">
+          {removedName && <><span aria-hidden="true">✓ </span>{removedName} removed</>}
+        </span>
+      </div>
       {!status && !error && <p role="status">Loading connections…</p>}
       {status?.servers.length === 0 && (
         <p className="mcp-empty">
@@ -544,14 +557,13 @@ export default function McpSettings() {
                       aria-label="Remove"
                       type="button"
                       disabled={disabled || dirty}
-                      onClick={() => {
+                      onClick={async () => {
                         const configuration = JSON.parse(status.configuration);
                         delete configuration.mcpServers[server.name];
-                        void action(
-                          'save',
-                          { configuration: JSON.stringify(configuration) },
-                          'Connection and its stored OAuth credentials removed.',
-                        );
+                        const saved = await action('save', {
+                          configuration: JSON.stringify(configuration),
+                        });
+                        if (saved) setRemovedName(preset?.title ?? server.name);
                       }}
                     >
                       <ConnectionIcon name="remove" />

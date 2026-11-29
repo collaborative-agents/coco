@@ -258,3 +258,17 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.mcp-connections-heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 24px 0 16px;
+}
+.mcp-connections-heading .mcp-section-title { margin: 0; }
+.mcp-removal-status {
+  color: var(--coco-color-text-secondary);
+  font-size: var(--coco-text-caption);
+  overflow-wrap: anywhere;
+}
