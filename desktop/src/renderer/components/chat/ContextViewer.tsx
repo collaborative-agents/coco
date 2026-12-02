@@ -108,19 +108,60 @@ function ContextDialog({
 
 export default function ContextViewer({
   sessionId,
+  sending = false,
 }: {
+  sending?: boolean;
   sessionId: string | null;
 }) {
+  const [percent, setPercent] = useState<number | null>(null);
+  useEffect(() => {
+    if (!sessionId) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        const usage = await window.electron?.ipcRenderer.invoke(
+          'get-agent-context-usage',
+          sessionId,
+        );
+        if (active)
+          setPercent(
+            Number.isFinite(usage?.tokens) && usage.contextWindow > 0
+              ? (100 * usage.tokens) / usage.contextWindow
+              : null,
+          );
+      } catch {
+        if (active) setPercent(null);
+      } finally {
+        if (active && sending) timer = setTimeout(refresh, 3000);
+      }
+    }
+    void refresh();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [sending, sessionId]);
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   return (
     <>
-      <ActionTooltip label="View conversation context">
+      <ActionTooltip
+        label={
+          percent == null
+            ? 'View conversation context'
+            : `${Math.round(percent)}% of context window used`
+        }
+      >
         <button
           ref={button}
           type="button"
           className="chat-composer-context"
-          aria-label="Context"
+          aria-label={
+            percent == null
+              ? 'Context'
+              : `Context, ${Math.round(percent)}% used`
+          }
           style={{
             ...S.finishTaskBtn,
             background: 'var(--coco-color-surface-subtle)',
@@ -129,21 +170,60 @@ export default function ContextViewer({
           onClick={() => setOpen(true)}
           aria-haspopup="dialog"
         >
-          <svg
-            className="chat-composer-context-icon"
-            aria-hidden="true"
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="m12 3 9 5-9 5-9-5 9-5Z M3 12l9 5 9-5 M3 16l9 5 9-5" />
-          </svg>
-          <span className="chat-composer-action-label">Context</span>
+          {percent != null ? (
+            <span
+              className="composer-context-reading"
+              data-level={
+                percent >= 85 ? 'high' : percent >= 70 ? 'warn' : 'normal'
+              }
+            >
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 16 16"
+                fill="none"
+                aria-hidden="true"
+              >
+                <circle
+                  cx="8"
+                  cy="8"
+                  r="6"
+                  stroke="currentColor"
+                  strokeOpacity=".2"
+                  strokeWidth="2.5"
+                />
+                <circle
+                  cx="8"
+                  cy="8"
+                  r="6"
+                  stroke="currentColor"
+                  strokeWidth="2.5"
+                  pathLength="100"
+                  strokeDasharray={`${Math.min(percent, 100)} 100`}
+                  transform="rotate(-90 8 8)"
+                />
+              </svg>
+              {Math.round(percent)}%
+            </span>
+          ) : (
+            <>
+              <svg
+                className="chat-composer-context-icon"
+                aria-hidden="true"
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="m12 3 9 5-9 5-9-5 9-5Z M3 12l9 5 9-5 M3 16l9 5 9-5" />
+              </svg>
+              <span className="chat-composer-action-label">Context</span>
+            </>
+          )}
         </button>
       </ActionTooltip>
       {open && (

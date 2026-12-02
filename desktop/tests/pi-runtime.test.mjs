@@ -278,7 +278,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       const inspected = runtime.getContextSnapshot();
       assert.ok(inspected.estimatedTokens > 0);
       assert.ok(inspected.categories.length > 0);
-      assert.equal(inspected.reported.contextWindow, 64000);
+      assert.equal(inspected.reported.contextWindow, 500_000);
       assert.match(JSON.stringify(inspected), /Create the file/);
       assert.equal(
         requestCount,

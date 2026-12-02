@@ -4,6 +4,7 @@ import './Settings.css';
 const categories = [
   { id: 'general', label: 'General' },
   { id: 'models', label: 'Models' },
+  { id: 'connections', label: 'Connections' },
   { id: 'memory', label: 'Memory' },
   { id: 'usage', label: 'Usage' },
   { id: 'health', label: 'Health' },

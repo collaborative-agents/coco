@@ -128,6 +128,13 @@ export function createPermissionTools(
       async execute(id, args, signal, update) {
         if (signal?.aborted) throw new Error('Operation aborted');
         const approvedArgs = structuredClone(args);
+        if (tool.name === 'read' && typeof approvedArgs.path === 'string' &&
+            /^skill:\/\//i.test(approvedArgs.path)) {
+          throw new Error(
+            'This skill URI identifies an MCP resource. Call read_mcp_resource ' +
+            'with the configured server name and the original URI: ' + approvedArgs.path,
+          );
+        }
         const target = resolveInput(cwd, approvedArgs.path ?? '.');
         if (resolveInput(cwd, target) !== target)
           throw new Error('Permission denied: ambiguous normalized path.');

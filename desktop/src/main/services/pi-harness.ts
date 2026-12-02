@@ -5,6 +5,7 @@ import type CommandApprovalRules from './command-approval-rules';
 import fs from 'fs';
 import path from 'path';
 import { loadPiRuntime } from './pi-runtime-loader';
+import { mcpRevision } from './mcp-connections';
 import { app } from 'electron';
 import type { AgentContextSnapshot } from '../../shared/agent-context';
 import type { ModelThinking } from '../../shared/model-thinking';
@@ -32,6 +33,7 @@ interface AgentContext {
   tools: unknown[];
 }
 interface Runtime {
+  getContextUsage(): { tokens: number | null; contextWindow: number } | undefined;
   getContextSnapshot(): AgentContextSnapshot | null;
   subscribe(listener: (event: unknown) => void): () => void;
   prompt(text: string, images: string[], context: AgentContext): Promise<void>;
@@ -86,6 +88,10 @@ export default class PiHarness {
     permissions: AgentPermissions;
     workspaceApproval?: Promise<boolean>;
   };
+
+  getContextUsage() {
+    return this.runtime?.getContextUsage() ?? null;
+  }
 
   getContextSnapshot(sessionId: string) {
     if (!this.runtime || !this.key || JSON.parse(this.key)[0] !== sessionId)
@@ -251,6 +257,7 @@ export default class PiHarness {
         connection,
         options.curatedSkills,
         options.authoringInstructions,
+        mcpRevision(app.getPath('userData')),
       ]);
       if (!this.runtime || key !== this.key) {
         await this.runtime?.dispose();

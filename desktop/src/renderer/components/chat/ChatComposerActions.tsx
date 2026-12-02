@@ -4,6 +4,7 @@ import ContextViewer from './ContextViewer';
 import ActionTooltip from './ActionTooltip';
 
 interface Props {
+  sending: boolean;
   onAttachFiles: () => Promise<void>;
   attachmentDisabled: boolean;
   modelPicker?: ReactNode;
@@ -17,6 +18,7 @@ interface Props {
 }
 
 export default function ChatComposerActions({
+  sending,
   onAttachFiles,
   attachmentDisabled,
   modelPicker,
@@ -60,7 +62,7 @@ export default function ChatComposerActions({
         </ActionTooltip>
 
         {skillPicker}
-        <ContextViewer key={sessionId} sessionId={sessionId} />
+        <ContextViewer sending={sending} key={sessionId} sessionId={sessionId} />
       </div>
       <div className="chat-composer-send-actions">
         {modelPicker}

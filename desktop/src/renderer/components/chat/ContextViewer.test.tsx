@@ -25,7 +25,7 @@ test('opens session-scoped analysis on demand and restores focus on close', asyn
   });
   (window as any).electron = { ipcRenderer: { invoke } };
   render(<ContextViewer sessionId="saved-session" />);
-  expect(invoke).not.toHaveBeenCalled();
+  expect(invoke).not.toHaveBeenCalledWith('get-agent-context', 'saved-session');
   const button = screen.getByRole('button', { name: 'Context' });
   fireEvent.click(button);
   expect(await screen.findByText('Tool schema content')).toBeInTheDocument();
@@ -42,14 +42,17 @@ test('opens session-scoped analysis on demand and restores focus on close', asyn
 test('reads context again when reopened after a failed read', async () => {
   const invoke = jest
     .fn()
+    .mockResolvedValueOnce({ tokens: 48000, contextWindow: 64000 })
     .mockRejectedValueOnce(new Error('Read failed'))
     .mockResolvedValueOnce(null);
   (window as any).electron = { ipcRenderer: { invoke } };
   render(<ContextViewer sessionId="archive" />);
-  fireEvent.click(screen.getByRole('button', { name: 'Context' }));
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Context, 75% used' }),
+  );
   expect(await screen.findByRole('alert')).toHaveTextContent('Read failed');
   fireEvent.click(screen.getByRole('button', { name: 'Close context' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Context' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Context, 75% used' }));
   expect(
     await screen.findByText(/Send a message in this session/),
   ).toBeInTheDocument();

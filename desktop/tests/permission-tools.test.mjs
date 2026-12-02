@@ -8,6 +8,16 @@ import {
   requireApproval,
 } from '../release/app/agent/permission-tools.mjs';
 
+test('read redirects MCP skill URIs before requesting filesystem access', async () => {
+  const uri = 'skill://figma/figma-use/SKILL.md';
+  const unexpectedAccess = () => assert.fail('Unexpected filesystem approval request');
+  const read = createPermissionTools(process.cwd(), unexpectedAccess, [], unexpectedAccess)
+    .find((tool) => tool.name === 'read');
+  await assert.rejects(read.execute('call', { path: uri }), (error) =>
+    error.message.includes('read_mcp_resource') &&
+    error.message.includes(uri));
+});
+
 test('real file tools allow workspace edits and reject traversal and symlink escapes', async () => {
   const root = fs.realpathSync(
     fs.mkdtempSync(path.join(os.tmpdir(), 'coco-permissions-')),

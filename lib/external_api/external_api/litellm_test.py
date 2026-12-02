@@ -186,14 +186,19 @@ def test_streaming_completion_collects_chunks_and_usage(monkeypatch) -> None:
 
     monkeypatch.setattr(litellm_api, "completion", fake_completion)
     chunks: list[str] = []
+    progress = []
 
     output, usage = get_litellm_completion(
         [{"role": "user", "content": "Say hello"}],
         model="test/model",
         stream=True,
         on_chunk=chunks.append,
+        on_stream_progress=lambda: progress.append(True),
+        stream_read_timeout=90,
     )
 
+    assert len(progress) == 2
+    assert captured["timeout"] == 90
     assert output.content[0].text == "Hello world"
     assert chunks == ["Hello ", "world"]
     assert usage["prompt_tokens"] == 7
