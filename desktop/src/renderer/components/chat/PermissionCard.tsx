@@ -124,9 +124,9 @@ export default function PermissionCard({
   ) {
     return (
       <div className="agent-permission-log" role="status">
-        Auto mode enabled for this run. Tool actions are approved automatically.
+        Auto mode enabled for this chat. Tool actions are approved automatically.
         {interactive &&
-          ' Use Stop to end the run. Folder and file access still require permission.'}
+          ' Use Stop during a response to turn off Auto mode. Folder and file access still require permission.'}
       </div>
     );
   }
@@ -189,9 +189,9 @@ export default function PermissionCard({
       )}
       {pending && request.kind === 'action' && (
         <p className="agent-permission-note">
-          Auto mode allows this and all remaining tool actions in this run,
+          Auto mode allows this and future tool actions in this chat,
           including commands and desktop control, without individual approval.
-          It resets when the run ends or you press Stop. Folder and file access
+          It carries over to your next message. Press Stop during a response to turn it off. Folder and file access
           permissions stay separate; shell commands can still access files
           outside the working folder.
         </p>

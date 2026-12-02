@@ -14,7 +14,7 @@ jest.mock('./pi-runtime-loader', () => ({ loadPiRuntime: jest.fn() }));
 jest.mock('./retry-operation', () => ({
   retryOperation: (operation: () => unknown) => operation(),
 }));
-let decision: boolean | null;
+let decision: boolean | 'auto' | null;
 let approvalCount: number;
 let permissionId: string;
 let directory: string;
@@ -83,10 +83,10 @@ afterEach(async () => {
   fs.rmSync(directory, { recursive: true, force: true });
   jest.restoreAllMocks();
 });
-function run(requestId = 'request') {
+function run(requestId = 'request', sessionId = 'session') {
   return harness.run({
     requestId,
-    sessionId: 'session',
+    sessionId,
     directory,
     tutorUrl: 'http://localhost',
     token: 'test',
@@ -116,6 +116,22 @@ function run(requestId = 'request') {
     },
   });
 }
+
+test('Auto mode carries across messages but does not grant folder access or apply to another chat', async () => {
+  actionCall = true;
+  decision = 'auto';
+  await run('first');
+  expect(approvalCount).toBe(1);
+  decision = false;
+  await run('second');
+  expect(approvalCount).toBe(1);
+  fileCalls = 1;
+  await expect(run('folder')).rejects.toThrow('Permission denied');
+  expect(approvalCount).toBe(2);
+  fileCalls = 0;
+  await expect(run('third', 'another-chat')).rejects.toThrow('Permission denied');
+  expect(approvalCount).toBe(3);
+});
 
 test('a greeting completes without a workspace prompt or grant; a later file call asks', async () => {
   await run();

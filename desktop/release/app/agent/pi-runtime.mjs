@@ -27,7 +27,7 @@ File tools can access the approved working folder. For files outside it, call th
 normal file tool: Coco will request permission for that path, or reuse a saved
 workspace-specific grant. Do not ask the user to change workspaces just to read
 or edit another file. Bash commands require approval unless a saved command rule
-applies or the user enabled Auto mode for this run through Coco's approval UI.
+applies or the user enabled Auto mode for this chat through Coco's approval UI.
 Shell execution is not sandboxed. Prefer file
 tools for ordinary reads and edits. Before requesting commands that send messages,
 publish, or change external services, prepare the concrete action for review.
