@@ -1,0 +1,73 @@
+export const presets = [
+  {
+    id: 'figma',
+    category: 'Design & collaboration',
+    title: 'Figma',
+    description: 'Design files and components',
+    url: 'https://mcp.figma.com/mcp',
+  },
+  {
+    id: 'linear',
+    category: 'Design & collaboration',
+    title: 'Linear',
+    description: 'Issues, projects, and roadmaps',
+    url: 'https://mcp.linear.app/mcp',
+  },
+  {
+    id: 'notion',
+    category: 'Design & collaboration',
+    title: 'Notion',
+    description: 'Workspace pages and databases',
+    url: 'https://mcp.notion.com/mcp',
+  },
+  {
+    id: 'pipedream',
+    category: 'Communication',
+    title: 'Gmail, Outlook & more',
+    description:
+      'Choose email, Slack, or calendar apps during Pipedream sign-in',
+    url: 'https://mcp.pipedream.net/v2',
+  },
+  {
+    id: 'atlassian',
+    category: 'Design & collaboration',
+    title: 'Atlassian',
+    description: 'Jira issues and Confluence pages',
+    url: 'https://mcp.atlassian.com/v1/mcp',
+  },
+  {
+    id: 'intercom',
+    category: 'Communication',
+    title: 'Intercom',
+    description: 'Customer conversations and support · US workspaces',
+    url: 'https://mcp.intercom.com/mcp',
+  },
+  {
+    id: 'sentry',
+    category: 'Developer tools',
+    title: 'Sentry',
+    description: 'Application errors and performance issues',
+    url: 'https://mcp.sentry.dev/mcp',
+  },
+  {
+    id: 'vercel',
+    category: 'Developer tools',
+    title: 'Vercel',
+    description: 'Projects, build logs, and deployments',
+    url: 'https://mcp.vercel.com',
+  },
+  {
+    id: 'huggingface',
+    category: 'Developer tools',
+    title: 'Hugging Face',
+    description: 'Models, datasets, and Spaces',
+    url: 'https://huggingface.co/mcp',
+  },
+  {
+    id: 'cloudflare-docs',
+    category: 'Developer tools',
+    title: 'Cloudflare Docs',
+    description: 'Search Workers and Cloudflare documentation',
+    url: 'https://docs.mcp.cloudflare.com/mcp',
+  },
+];

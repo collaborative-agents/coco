@@ -172,11 +172,16 @@ export default function ChatComposer({
                 {pendingHotkeyImagesRef.current.has(src) && (
                   <button
                     type="button"
-                    style={S.pendingAnnotate}
+                    className="screenshot-edit-button"
+                    title="Edit screenshot"
                     aria-label={`Annotate hotkey screenshot ${i + 1}`}
                     onClick={() => openImageAnnotator(src)}
                   >
-                    ✎ Edit
+                    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24"
+                      fill="none" stroke="currentColor" strokeWidth="1.8"
+                      strokeLinecap="round" strokeLinejoin="round">
+                      <path d="m14.5 5.5 4 4M4 20l4.5-1 12-12a2.8 2.8 0 0 0-4-4l-12 12L4 20Z" />
+                    </svg>
                   </button>
                 )}
                 <button
@@ -251,6 +256,7 @@ export default function ChatComposer({
           onKeyDown={onKeyDown}
         />
         <ChatComposerActions
+          sending={sending}
           skillPicker={
             <SkillPicker
               disabled={attachmentDisabled}

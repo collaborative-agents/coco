@@ -45,6 +45,11 @@ directory. Validate with `npm run typecheck`, `npm test -- --runInBand`,
 `npm run test:agent`, and `npm run build`. The agent integration test uses a local
 mock HTTP server and does not call a real model.
 
+### MCP connections
+
+Open **Settings → Connections** to add, enable, disable, remove, test, or sign in to MCP servers. Coco supports local stdio executables and remote Streamable HTTP servers. Add a connection with the form or paste an `mcpServers` JSON object into the configuration editor, then click **Save connections**.
+
+
 ### Folder structure
 
 ```

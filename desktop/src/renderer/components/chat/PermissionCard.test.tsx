@@ -274,10 +274,10 @@ test('historical prompts do not respond to shortcuts', () => {
   expect(invoke).not.toHaveBeenCalled();
 });
 
-test('auto mode requires an explicit click and explains the run scope', async () => {
+test('auto mode requires an explicit click and explains the chat scope', async () => {
   render(<PermissionCard request={request} requestId="run-1" interactive />);
   expect(
-    screen.getByText(/all remaining tool actions in this run/),
+    screen.getByText(/future tool actions in this chat/),
   ).toBeTruthy();
   expect(invoke).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Enable Auto mode' }));
@@ -331,7 +331,7 @@ test('retains the auto-mode decision in history without live-run controls', () =
     />,
   );
   expect(screen.getByRole('status').textContent).toContain(
-    'Auto mode enabled for this run',
+    'Auto mode enabled for this chat',
   );
   expect(screen.queryByText(/Use Stop/)).toBeNull();
   expect(screen.queryByRole('button')).toBeNull();

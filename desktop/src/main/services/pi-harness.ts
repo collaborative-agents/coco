@@ -5,6 +5,7 @@ import type CommandApprovalRules from './command-approval-rules';
 import fs from 'fs';
 import path from 'path';
 import { loadPiRuntime } from './pi-runtime-loader';
+import { mcpRevision } from './mcp-connections';
 import { app } from 'electron';
 import type { AgentContextSnapshot } from '../../shared/agent-context';
 import type { ModelThinking } from '../../shared/model-thinking';
@@ -32,6 +33,7 @@ interface AgentContext {
   tools: unknown[];
 }
 interface Runtime {
+  getContextUsage(): { tokens: number | null; contextWindow: number } | undefined;
   getContextSnapshot(): AgentContextSnapshot | null;
   subscribe(listener: (event: unknown) => void): () => void;
   prompt(text: string, images: string[], context: AgentContext): Promise<void>;
@@ -45,6 +47,8 @@ export default class PiHarness {
   constructor(private readonly workspacePermissions?: WorkspacePermissions) {}
 
   private runtime?: Runtime;
+
+  private autoModeSession?: string;
 
   private key = '';
 
@@ -80,12 +84,17 @@ export default class PiHarness {
   }
 
   private active?: {
+    sessionId: string;
     requestId: string;
     stopped: boolean;
     controller: AbortController;
     permissions: AgentPermissions;
     workspaceApproval?: Promise<boolean>;
   };
+
+  getContextUsage() {
+    return this.runtime?.getContextUsage() ?? null;
+  }
 
   getContextSnapshot(sessionId: string) {
     if (!this.runtime || !this.key || JSON.parse(this.key)[0] !== sessionId)
@@ -107,17 +116,20 @@ export default class PiHarness {
     if (!this.active || this.active.stopped)
       throw new Error('This run is no longer active.');
     this.active.permissions.answer(id, allow);
+    if (allow === 'auto') this.autoModeSession = this.active.sessionId;
   }
 
   async abort(requestId?: string) {
     if (!this.active || (requestId && requestId !== this.active.requestId))
       return;
+    this.autoModeSession = undefined;
     this.active.stopped = true;
     this.active.controller.abort();
     await this.runtime?.abort();
   }
 
   async dispose() {
+    this.autoModeSession = undefined;
     this.workspaceGrant = undefined;
     this.workspaceDirectory = undefined;
     await this.abort();
@@ -146,14 +158,16 @@ export default class PiHarness {
     if (this.active)
       throw new Error('Coco is already working. Stop the current run first.');
     const translator = new PiEventTranslator(options.emit);
+    if (this.autoModeSession !== options.sessionId) this.autoModeSession = undefined;
     const active = {
-      requestId: options.requestId,
+      sessionId: options.sessionId,      requestId: options.requestId,
       stopped: false,
       controller: new AbortController(),
       permissions: new AgentPermissions(
         (request) => translator.permission(request),
         options.approvalRules,
         this.workspacePermissions,
+        this.autoModeSession === options.sessionId,
       ),
     };
     this.active = active;
@@ -251,6 +265,7 @@ export default class PiHarness {
         connection,
         options.curatedSkills,
         options.authoringInstructions,
+        mcpRevision(app.getPath('userData')),
       ]);
       if (!this.runtime || key !== this.key) {
         await this.runtime?.dispose();

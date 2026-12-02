@@ -3,8 +3,10 @@
 import asyncio
 import hmac
 import json
+import logging
 import os
 import re
+import threading
 import time
 import uuid
 from collections.abc import Callable
@@ -17,6 +19,9 @@ from proactive_tutor.audio_input import validate_wav_base64
 from proactive_tutor.tools.screen_history import ScreenHistoryToolProvider
 from proactive_tutor.tutor_system import TutorSystem
 from pydantic import BaseModel, Field
+
+logger = logging.getLogger(__name__)
+MODEL_IDLE_SECONDS = 90
 
 
 class ThinkingOptions(BaseModel):
@@ -201,12 +206,23 @@ def create_pi_router(get_tutor: Callable[[], TutorSystem | None]) -> APIRouter:
             chunks: list[str] = []
             completion_id = f"chatcmpl-{uuid.uuid4().hex}"
 
+            started = last_progress = time.monotonic()
+            closed = threading.Event()
+
+            def progress():
+                nonlocal last_progress
+                if closed.is_set():
+                    raise RuntimeError("Chat stream closed")
+                last_progress = time.monotonic()
+
             def publish(text: str):
                 if text:
+                    progress()
                     loop.call_soon_threadsafe(queue.put_nowait, {"content": text})
 
             def publish_reasoning(text: str):
                 if text:
+                    progress()
                     loop.call_soon_threadsafe(
                         queue.put_nowait, {"reasoning_content": text}
                     )
@@ -235,6 +251,8 @@ def create_pi_router(get_tutor: Callable[[], TutorSystem | None]) -> APIRouter:
                     tools=req.tools or None,
                     tool_choice="auto" if req.tools else None,
                     operation="pi_agent",
+                    stream_read_timeout=MODEL_IDLE_SECONDS,
+                    on_stream_progress=progress,
                     on_chunk=publish,
                     **(
                         {
@@ -254,6 +272,20 @@ def create_pi_router(get_tutor: Callable[[], TutorSystem | None]) -> APIRouter:
                     try:
                         delta = await asyncio.wait_for(queue.get(), timeout=1)
                     except TimeoutError:
+                        if (
+                            not worker.done()
+                            and time.monotonic() - last_progress >= MODEL_IDLE_SECONDS
+                        ):
+                            logger.warning(
+                                "Pi model stream stalled: model=%s elapsed=%.1fs idle=%.1fs",
+                                model,
+                                time.monotonic() - started,
+                                time.monotonic() - last_progress,
+                            )
+                            raise TimeoutError(
+                                f"The model sent no new output for {MODEL_IDLE_SECONDS:g} seconds. "
+                                "Retry your message or choose another model."
+                            ) from None
                         yield ": keep-alive\n\n"
                         continue
                     if "reasoning_content" in delta:
@@ -295,6 +327,7 @@ def create_pi_router(get_tutor: Callable[[], TutorSystem | None]) -> APIRouter:
                 yield f"data: {json.dumps({'error': {'message': str(exc), 'type': 'server_error'}})}\n\n"
                 yield "data: [DONE]\n\n"
             finally:
+                closed.set()
                 if not worker.done():
                     worker.cancel()
 

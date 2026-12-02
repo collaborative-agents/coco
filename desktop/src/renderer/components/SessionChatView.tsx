@@ -1,5 +1,6 @@
 import PersonalizationCenter from './PersonalizationCenter';
 import SettingsPanel from './chat/SettingsPanel';
+import McpSettings from './chat/McpSettings';
 import SkillWorkshopBanner from './chat/SkillWorkshopBanner';
 import TokenUsageSettings from './chat/TokenUsageSettings';
 import subscribeCocoSleepMode from '../services/coco-sleep-mode';
@@ -1632,6 +1633,7 @@ export default function SessionChatView() {
                   </>
                 ),
                 models: <LocalModelSettings onUnsavedChanges={setHasPendingModelSave} />,
+                connections: <McpSettings />,
                 memory: (
                   <>
                   <ScreenHistorySettings />

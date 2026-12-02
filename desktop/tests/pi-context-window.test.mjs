@@ -18,7 +18,7 @@ test('Coco provider names use exact catalog capacities', () => {
 
 test('unknown models and self-hosted deployments retain the fallback', () => {
   for (const model of ['hosted_vllm/claude-sonnet-4-6', 'anthropic/unknown', 'unknown', ''])
-    assert.equal(contextWindowForModel(model, models), 64000);
+    assert.equal(contextWindowForModel(model, models), 500_000);
 });
 
 test('ambiguous variants use the smallest valid capacity, including smaller models', () => {

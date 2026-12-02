@@ -16,8 +16,6 @@ export interface ActionApproval {
 
 /** Trusted pending requests live in main, never in renderer or model state. */
 export default class AgentPermissions {
-  private autoMode = false;
-
   private readonly pending = new Map<
     string,
     {
@@ -37,6 +35,7 @@ export default class AgentPermissions {
     publish: (request: PermissionRequest) => void,
     private readonly rules?: CommandApprovalRules,
     private readonly workspaces?: WorkspacePermissions,
+    private autoMode = false,
   ) {
     this.publish = publish;
   }

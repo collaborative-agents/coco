@@ -12,6 +12,7 @@ import { EveningPersonalizationScheduler } from './services/evening-personalizat
 import { applyAgentPreferences, observerPreferences, type AgentPreferencesInput } from './agent-preferences';
 import SkillWorkshop from './services/skill-workshop';
 import SkillLibrary from './services/skill-library';
+import { registerMcpConnections } from './services/mcp-connections';
 import TokenUsageStore from './services/token-usage';
 import CommandApprovalRules from './services/command-approval-rules';
 import type { Rectangle } from 'electron';
@@ -136,6 +137,7 @@ const proactive = createProactiveNotifications({
 });
 
 registerPiProvider(() => agentRuns.busy, () => agentRuns.dispose());
+registerMcpConnections(() => agentRuns.busy, () => agentRuns.dispose());
 const piBridgeToken = randomUUID();
 process.env.COCO_PI_BRIDGE_TOKEN = piBridgeToken;
 
@@ -562,6 +564,9 @@ ipcMain.handle('explain-tool-command', async (_event, payload: unknown) => {
   return { explanation: response.data.explanation.trim() };
 });
 
+ipcMain.handle('get-agent-context-usage', (_event, sessionId: string) =>
+  agentRuns.getContextUsage(sessionId),
+);
 ipcMain.handle('get-agent-context', (_event, sessionId: string) =>
   typeof sessionId === 'string'
     ? agentRuns.get(sessionId).getContextSnapshot(sessionId)
