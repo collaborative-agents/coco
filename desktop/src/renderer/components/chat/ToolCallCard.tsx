@@ -4,6 +4,7 @@ import type { TutorToolCall } from '../observation-types';
 import toolSummary from './tool-summary';
 import './ToolActivity.css';
 import QuestionCard from './QuestionCard';
+import { ScreenHistoryMatches } from './ScreenHistoryImage';
 import { S } from './styles';
 
 // eslint-disable-next-line import/prefer-default-export -- Keep the existing named component API.
@@ -35,16 +36,38 @@ export function ToolCallCard({
   const status = (
     <span className={`tool-activity-status ${call.status}`}>{statusLabel}</span>
   );
+  const screenshots =
+    call.name === 'search_screen_history' && call.status === 'completed' ? (
+      <ScreenHistoryMatches
+        matches={(call.result as { matches?: unknown } | undefined)?.matches}
+      />
+    ) : null;
   if (grouped) {
     return (
-      <details className="tool-activity-call">
+      <details className="tool-activity-call" open={!!screenshots || undefined}>
         <summary>
           <span className="tool-activity-description">{call.name}</span>
           {status}
           <span className="tool-activity-detail-label">Details</span>
         </summary>
+        {screenshots}
         {callDetails}
       </details>
+    );
+  }
+  if (screenshots) {
+    return (
+      <div className="tool-activity-call">
+        <details>
+          <summary>
+            <span className="tool-activity-description">{toolSummary(call)}</span>
+            {status}
+            <span className="tool-activity-detail-label">Details</span>
+          </summary>
+          {callDetails}
+        </details>
+        {screenshots}
+      </div>
     );
   }
   if (

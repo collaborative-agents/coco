@@ -1,0 +1,44 @@
+.tool-activity-call > details > summary {
+  padding: 9px 12px;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.screen-history-matches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 12px 10px;
+}
+.screen-history-match {
+  margin: 0;
+  flex: 1 1 160px;
+  max-width: 240px;
+  min-width: 0;
+}
+.screen-history-match figcaption {
+  margin-top: 4px;
+  font-size: var(--coco-text-caption);
+  color: var(--coco-color-text-muted);
+}
+.screen-history-image {
+  display: block;
+  width: 100%;
+  max-width: 480px;
+  border: 1px solid var(--coco-color-border);
+  border-radius: var(--coco-radius-control);
+  cursor: zoom-in;
+}
+.screen-history-image.expanded {
+  max-width: none;
+  cursor: zoom-out;
+}
+.screen-history-match .screen-history-image.expanded {
+  position: relative;
+  z-index: 1;
+  width: min(900px, 80vw);
+}
+.screen-history-image-note {
+  display: inline-block;
+  font-size: var(--coco-text-caption);
+  color: var(--coco-color-text-muted);
+}
