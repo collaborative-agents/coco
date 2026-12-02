@@ -20,6 +20,7 @@ from pathlib import Path
 
 import streamembed as se
 from PIL import Image
+from streamembed import queryserver
 
 from screen_history.status import write_status
 
@@ -160,6 +161,48 @@ def serve_queries(queries: queue.Queue, ended: threading.Event, respond) -> None
         respond({"id": request["id"], "result": result})
 
 
+class ServiceEncoder:
+    """Delegate every query to the standalone encoder, including after a disconnect."""
+
+    def __init__(self, root: Path):
+        self.root = root
+        metadata = json.loads((root / "index.json").read_text())
+        self.name = metadata["encoder"]
+        self.dim = metadata["dim"]
+
+    def encode_query(self, text):
+        reply = queryserver.ask(self.root, text)
+        if reply is None or reply[1] != self.name or reply[0].shape != (self.dim,):
+            raise RuntimeError("The standalone StreamEmbed encoder is unavailable")
+        return reply[0]
+
+
+def use_standalone(index_dir, service, queries, ended, respond):
+    root = Path(service["index_dir"]).resolve()
+    stats = {"service_index": str(root), "pid": service["pid"]}
+    write_status(index_dir, "awaiting_service_choice", stats)
+    choice = index_dir / "standalone-index.txt"
+    while not ended.is_set():
+        if choice.exists() and choice.read_text() == str(root):
+            break
+        try:
+            request = queries.get(timeout=0.5)
+        except queue.Empty:
+            continue
+        respond(
+            {
+                "id": request["id"],
+                "error": "Choose a history source in Settings → Memory",
+            }
+        )
+    if ended.is_set():
+        return
+    # The explicit encoder prevents query_index from loading a local fallback model.
+    se.configure(index_dir=root, encoder=ServiceEncoder(root))
+    write_status(index_dir, "using_service", stats)
+    serve_queries(queries, ended, respond)
+
+
 def run(index_dir: Path, stream, output=None) -> None:
     # Do not inherit the standalone capture application's settings by default.
     os.environ.setdefault("STREAMEMBED_CONFIG", str(index_dir / "streamembed.toml"))
@@ -184,6 +227,23 @@ def run(index_dir: Path, stream, output=None) -> None:
     try:
         write_status(index_dir, "loading", {})
         reader.start()
+        service = se.service_status()
+        if service["running"]:
+            if not service["index_dir"]:
+                raise RuntimeError(
+                    "Standalone StreamEmbed is running with an unknown index directory"
+                )
+            logger.warning(
+                "Standalone StreamEmbed is running. See Settings → Memory for history source."
+            )
+            respond({"type": "standalone"})
+            use_standalone(index_dir, service, queries, ended, respond)
+            write_status(index_dir, "stopped", {})
+            return
+        if (index_dir / "standalone-index.txt").exists():
+            raise RuntimeError(
+                "Start the selected standalone StreamEmbed service, then toggle screenshot history off and on"
+            )
         se.configure(
             index_dir=index_dir,
             capture_dir=index_dir / "captures",

@@ -192,6 +192,7 @@ def test_worker_uses_package_ingestion_without_real_encoder(tmp_path, monkeypatc
         raise AssertionError("attempted to load real model")
 
     monkeypatch.setattr(api, "resolve", refuse_model)
+    monkeypatch.setattr(se, "service_status", lambda: {"running": False})
     configure = se.configure
     monkeypatch.setattr(
         se, "configure", lambda **kwargs: configure(**kwargs, encoder=Encoder())
@@ -290,3 +291,70 @@ def test_search_correlates_responses_and_preserves_large_image_payloads(tmp_path
             await history.stop()
 
     asyncio.run(scenario())
+
+
+def test_service_encoder_only_uses_served_vectors(tmp_path):
+    import numpy as np
+    from screen_history.worker import ServiceEncoder
+    from streamembed import queryserver
+
+    (tmp_path / "index.json").write_text('{"encoder":"fixture","dim":2}')
+    encoder = ServiceEncoder(tmp_path)
+    stop = queryserver.serve(tmp_path, lambda _: np.array([1, 0]), "fixture")
+    try:
+        assert encoder.encode_query("query").tolist() == [1, 0]
+    finally:
+        stop()
+    with pytest.raises(RuntimeError, match="unavailable"):
+        encoder.encode_query("query")
+
+
+def test_running_service_waits_for_choice_without_starting_indexer(
+    tmp_path, monkeypatch
+):
+    import os
+    import time
+
+    import streamembed as se
+
+    external = tmp_path / "external"
+    external.mkdir()
+    (external / "index.json").write_text('{"encoder":"fixture","dim":2}')
+    monkeypatch.setattr(
+        se,
+        "service_status",
+        lambda: {
+            "running": True,
+            "index_dir": str(external),
+            "pid": 123,
+        },
+    )
+    monkeypatch.setattr(
+        se, "build_index_from_now", lambda **kw: pytest.fail("unexpected indexer")
+    )
+    configured = []
+    monkeypatch.setattr(se, "configure", lambda **kw: configured.append(kw))
+
+    def wait_state(expected):
+        deadline = time.monotonic() + 4
+        status = tmp_path / "worker-status.json"
+        while time.monotonic() < deadline:
+            if status.exists() and json.loads(status.read_text())["state"] == expected:
+                return
+            time.sleep(0.02)
+        pytest.fail(f"Worker did not reach {expected}")
+
+    read_fd, write_fd = os.pipe()
+    with os.fdopen(read_fd, "rb") as stream:
+        thread = threading.Thread(target=run, args=(tmp_path, stream), daemon=True)
+        thread.start()
+        try:
+            wait_state("awaiting_service_choice")
+            assert configured == []
+            (tmp_path / "standalone-index.txt").write_text(str(external))
+            wait_state("using_service")
+            assert configured[0]["index_dir"] == external
+        finally:
+            os.close(write_fd)
+            thread.join(5)
+        assert not thread.is_alive()

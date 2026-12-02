@@ -38,7 +38,8 @@ import fs from 'fs';
 import os from 'os';
 import { randomUUID } from 'crypto';
 import { createServer } from 'net';
-import { exec, spawn } from 'child_process';
+import { promisify } from 'util';
+import { exec, execFile, spawn } from 'child_process';
 import {
   app,
   BrowserWindow,
@@ -2734,6 +2735,61 @@ ipcMain.handle('get-personalization-status', () => ({
 
 const screenHistorySettings = new ScreenHistorySettings(() => path.join(app.getPath('userData'), 'screen-history-settings.json'));
 
+function historyRoot() {
+  return screenHistoryDir(process.env, app.getPath('userData'));
+}
+
+async function historyWorkerStatus() {
+  try {
+    return JSON.parse(await fs.promises.readFile(path.join(historyRoot(), 'worker-status.json'), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+async function selectedHistoryIndex() {
+  try {
+    return await fs.promises.readFile(path.join(historyRoot(), 'standalone-index.txt'), 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+ipcMain.handle('get-history-usage', async () => {
+  const worker = await historyWorkerStatus();
+  const selected = await selectedHistoryIndex();
+  const root = worker?.stats?.service_index || selected || historyRoot();
+  let bytes: number | null = null;
+  try {
+    bytes = (await fs.promises.stat(path.join(root, 'vectors.f16'))).size;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') bytes = 0;
+  }
+  const pid = worker?.stats?.pid ?? worker?.pid;
+  let residentMiB: number | null = null;
+  if (process.platform === 'darwin' && Number.isInteger(pid) && pid > 0 &&
+      ['indexing', 'using_service', 'awaiting_service_choice'].includes(worker?.state)) {
+    try {
+      const { stdout } = await promisify(execFile)('/bin/ps', ['-o', 'rss=', '-p', String(pid)], { timeout: 1500 });
+      if (Number(stdout) > 0) residentMiB = Number(stdout) / 1024;
+    } catch { /* The process may exit between status and measurement. */ }
+  }
+  return { bytes, residentMiB, state: worker?.state, error: worker?.error, root,
+    shared: Boolean(selected) };
+});
+
+ipcMain.handle('choose-history-service', async (_event, useService: boolean) => {
+  const choice = path.join(historyRoot(), 'standalone-index.txt');
+  if (useService === false) {
+    await fs.promises.rm(choice, { force: true });
+    return;
+  }
+  const worker = await historyWorkerStatus();
+  if (useService !== true || worker?.state !== 'awaiting_service_choice' || !worker.stats?.service_index)
+    throw new Error('No standalone StreamEmbed service is awaiting a choice.');
+  await fs.promises.writeFile(choice, worker.stats.service_index, { mode: 0o600 });
+});
+
 ipcMain.handle('get-screen-history-settings', () => {
   try {
     return { success: true, enabled: screenHistorySettings.read() };
@@ -2765,9 +2821,12 @@ ipcMain.handle('search-observer-memory', async (_event, input: { question?: unkn
   searchObserverMemory(input?.question, process.env.SENSING_PORT || '8080'),
 );
 
-ipcMain.handle('read-screen-history-image', async (_event, input: { path?: unknown } = {}) =>
-  readScreenHistoryImage(input?.path, screenHistoryDir(process.env, app.getPath('userData'))),
-);
+ipcMain.handle('read-screen-history-image', async (_event, input: { path?: unknown } = {}) => {
+  const image = await readScreenHistoryImage(input?.path, historyRoot());
+  if (image.success) return image;
+  const selected = await selectedHistoryIndex();
+  return selected ? readScreenHistoryImage(input?.path, path.join(selected, 'captures')) : image;
+});
 
 ipcMain.handle('get-observer-context', async (_event, input: { query?: string; offset?: number; groupBy?: string; group?: string; trail?: string[] } = {}) => {
   const query = typeof input.query === 'string' ? input.query.slice(0, 200) : '';

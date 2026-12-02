@@ -13,6 +13,8 @@ export type Channels =
   | 'get-observer-context'
   | 'search-observer-memory'
   | 'read-screen-history-image'
+  | 'get-history-usage'
+  | 'choose-history-service'
   | 'get-screen-history-settings'
   | 'set-screen-history-enabled'
   | 'screen-history-settings-changed'

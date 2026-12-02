@@ -78,6 +78,7 @@ class ScreenHistory:
         self._task: asyncio.Task | None = None
         self._process: asyncio.subprocess.Process | None = None
         self.dropped = 0
+        self._standalone = False
         self.sampled_groups = 0
         self.sent_groups = 0
         self.last_sample_at: float | None = None
@@ -135,6 +136,9 @@ class ScreenHistory:
             except ValueError:
                 logger.warning("Ignoring non-protocol screen history worker output")
                 continue
+            if response.get("type") == "standalone":
+                self._standalone = True
+                continue
             future = self._queries.get(response.get("id"))
             if future is not None and not future.done():
                 future.set_result(
@@ -184,7 +188,11 @@ class ScreenHistory:
 
     def submit(self, frames: list[HistoryFrame]) -> None:
         """Called on the sensing loop with fresh frames, after capture guards."""
-        if not frames or (self._task is not None and self._task.done()):
+        if (
+            self._standalone
+            or not frames
+            or (self._task is not None and self._task.done())
+        ):
             return
         now = time.monotonic()
         if now - self._last_sample < self.interval:

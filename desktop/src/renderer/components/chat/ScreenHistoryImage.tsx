@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import './ScreenHistoryImage.css';
 
 const IMAGE_PATH = /\.(webp|jpe?g|png)$/i;
@@ -35,7 +36,15 @@ function load(path: string): Promise<string | null> {
 export function ScreenHistoryImage({ path, alt }: { path: string; alt?: string }) {
   const [src, setSrc] = useState<string | null | undefined>(undefined);
   const [expanded, setExpanded] = useState(false);
+  const preview = useRef<HTMLDialogElement>(null);
   useEffect(() => {
+    if (!expanded) return undefined;
+    const trigger = document.activeElement as HTMLElement | null;
+    preview.current?.showModal();
+    return () => trigger?.focus();
+  }, [expanded]);
+  useEffect(() => {
+    setExpanded(false);
     let live = true;
     setSrc(undefined);
     load(path).then((value) => live && setSrc(value));
@@ -48,13 +57,38 @@ export function ScreenHistoryImage({ path, alt }: { path: string; alt?: string }
   if (src === null)
     return <span className="screen-history-image-note">Screenshot unavailable</span>;
   return (
-    <img
-      className={`screen-history-image${expanded ? ' expanded' : ''}`}
-      src={src}
-      alt={alt || 'Saved screenshot'}
-      title={expanded ? 'Click to shrink' : 'Click to enlarge'}
-      onClick={() => setExpanded((value) => !value)}
-    />
+    <>
+      <button
+        type="button"
+        className="screen-history-thumbnail"
+        aria-label={`Enlarge ${alt || 'saved screenshot'}`}
+        aria-haspopup="dialog"
+        onClick={() => setExpanded(true)}
+      >
+        <img className="screen-history-image" src={src} alt={alt || 'Saved screenshot'} />
+      </button>
+      {expanded && createPortal(
+        <dialog
+          ref={preview}
+          onCancel={() => setExpanded(false)}
+          onClose={() => setExpanded(false)}
+          className="screen-history-preview"
+          aria-label={alt || 'Saved screenshot'}
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setExpanded(false);
+          }}
+        >
+          <header>
+            <span>{alt || 'Saved screenshot'}</span>
+            <button type="button" aria-label="Close screenshot" onClick={() => setExpanded(false)}>
+              <span aria-hidden="true">×</span>
+            </button>
+          </header>
+          <img src={src} alt={alt || 'Saved screenshot'} />
+        </dialog>,
+        document.body,
+      )}
+    </>
   );
 }
 

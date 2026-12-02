@@ -1,6 +1,7 @@
 """Lightweight worker status shared by the bridge and indexer."""
 
 import json
+import os
 import time
 from pathlib import Path
 
@@ -12,6 +13,7 @@ def write_status(index_dir: Path, state: str, stats: dict, error: str | None = N
         json.dumps(
             {
                 "state": state,
+                "pid": os.getpid(),
                 "updated_at": time.time(),
                 "stats": dict(stats),
                 "error": error,

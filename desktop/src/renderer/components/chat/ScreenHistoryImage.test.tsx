@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import {
   ScreenHistoryImage,
@@ -49,4 +49,19 @@ it('says when a screenshot is no longer available', async () => {
   invoke.mockResolvedValue({ success: false, error: 'Screenshot unavailable' });
   render(<ScreenHistoryImage path="/history/captures/removed_2.webp" />);
   expect(await screen.findByText('Screenshot unavailable')).toBeInTheDocument();
+});
+
+it('dismisses the enlarged screenshot from its close button and restores focus', async () => {
+  HTMLDialogElement.prototype.showModal = function showModal() {
+    this.setAttribute('open', '');
+  };
+  invoke.mockResolvedValue({ success: true, dataUrl: 'data:image/webp;base64,AAAA' });
+  render(<ScreenHistoryImage path="/history/captures/preview.webp" />);
+  const thumbnail = await screen.findByRole('button', { name: /Enlarge/ });
+  thumbnail.focus();
+  fireEvent.click(thumbnail);
+  expect(screen.getByRole('dialog')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Close screenshot' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(thumbnail).toHaveFocus();
 });
