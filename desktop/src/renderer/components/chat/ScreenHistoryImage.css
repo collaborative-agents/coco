@@ -1,0 +1,96 @@
+.tool-activity-call > details > summary {
+  padding: 9px 12px;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.screen-history-matches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 12px 10px;
+}
+.screen-history-match {
+  margin: 0;
+  flex: 1 1 160px;
+  max-width: 240px;
+  min-width: 0;
+}
+.screen-history-match figcaption {
+  margin-top: 4px;
+  font-size: var(--coco-text-caption);
+  color: var(--coco-color-text-muted);
+}
+.screen-history-thumbnail {
+  display: block;
+  width: 100%;
+  max-width: 480px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+.screen-history-image {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--coco-color-border);
+  border-radius: var(--coco-radius-control);
+}
+.screen-history-preview {
+  position: fixed;
+  inset: 44px 0 16px;
+  margin: auto;
+  padding: 0;
+  width: fit-content;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 60px);
+  box-sizing: border-box;
+  border: 1px solid rgb(255 255 255 / 18%);
+  border-radius: 12px;
+  background: #202226;
+  color: #fafafa;
+  box-shadow: 0 16px 48px rgb(0 0 0 / 32%);
+  -webkit-app-region: no-drag;
+}
+.screen-history-preview::backdrop {
+  background: rgb(10 12 16 / 72%);
+}
+.screen-history-preview header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 44px;
+  padding: 0 8px 0 14px;
+  font-size: 13px;
+}
+.screen-history-preview button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: inherit;
+  background: rgb(255 255 255 / 10%);
+  font: 22px/1 sans-serif;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+.screen-history-preview button:hover,
+.screen-history-preview button:focus-visible {
+  background: rgb(255 255 255 / 23%);
+}
+.screen-history-preview img {
+  display: block;
+  margin: auto;
+  max-width: 100%;
+  max-height: calc(100dvh - 106px);
+  object-fit: contain;
+}
+.screen-history-image-note {
+  display: inline-block;
+  font-size: var(--coco-text-caption);
+  color: var(--coco-color-text-muted);
+}
