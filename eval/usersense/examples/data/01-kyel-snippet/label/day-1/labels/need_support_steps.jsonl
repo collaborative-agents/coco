@@ -1,0 +1,5 @@
+{"window_id": "w_0023", "start_ns": 1393683396362, "end_ns": 1404719406915, "idle": false, "workflow_id": "wf_01", "final_need_support": "yes", "urgency": "can_wait", "candidate_tasks": ["Draft skeleton of Nisha's pause-comparison table", "Summarize Nisha's 'Comparison for the practice sheet' request"]}
+{"window_id": "w_0024", "start_ns": 1404719406915, "end_ns": 1415821010696, "idle": false, "workflow_id": "wf_01", "final_need_support": "no", "urgency": null, "candidate_tasks": []}
+{"window_id": "w_0025", "start_ns": 1415821010696, "end_ns": 1425865122678, "idle": false, "workflow_id": "wf_01", "final_need_support": "no", "urgency": null, "candidate_tasks": []}
+{"window_id": "w_0026", "start_ns": 1425865122678, "end_ns": 1437450594809, "idle": false, "workflow_id": "wf_01", "final_need_support": "no", "urgency": null, "candidate_tasks": []}
+{"window_id": "w_0027", "start_ns": 1437450594809, "end_ns": 1449448340328, "idle": false, "workflow_id": "wf_03", "final_need_support": "no", "urgency": null, "candidate_tasks": []}

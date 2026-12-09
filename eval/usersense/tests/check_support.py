@@ -1,0 +1,201 @@
+"""First-day support feedback and held-out window-level metrics."""
+
+import json
+import subprocess
+import sys
+import unittest
+from functools import partial
+from io import BytesIO
+from pathlib import Path
+from unittest.mock import patch
+
+from usersense.metrics.proactive_support import (
+    proactive_support_metrics,
+    score_proactive_support,
+)
+from usersense.metrics.task_match import semantic_matches
+from usersense.models.events import PreferenceFeedback
+
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+
+
+class SupportTest(unittest.TestCase):
+    def test_offer_and_task_scores_have_separate_denominators(self):
+        def window(ref, tasks, training=False):
+            return score_proactive_support(
+                {
+                    "trigger_id": "w",
+                    "support": [{"tasks": tasks, "urgency": "now"}] if tasks else [],
+                },
+                ref,
+                training,
+            )
+
+        yes = {
+            "worth_raising": True,
+            "candidate_tasks": ["Draft a reply", "Send the notes"],
+        }
+        no = {"worth_raising": False, "candidate_tasks": ["Send the notes"]}
+        rows = [
+            window(yes, [], True),
+            window(None, ["Draft a reply"]),
+            window(yes, ["Something else", "Send THE notes!"]),
+            window(yes, []),
+            window(no, ["Send the notes"]),
+            window(no, []),
+            window({"worth_raising": True}, ["Draft a reply"]),
+        ]
+        metrics = proactive_support_metrics(rows)
+        self.assertEqual([metrics[k] for k in ("tp", "fp", "fn", "tn")], [2, 1, 1, 1])
+        self.assertAlmostEqual(metrics["offer_f1"], 2 / 3)
+        self.assertEqual(metrics["candidate_windows"], 2)
+        self.assertNotIn("first_candidate_match_rate", metrics)
+        self.assertNotIn("first_candidate_hits", metrics)
+        self.assertNotIn("first_candidate_match", rows[2])
+        self.assertEqual(metrics["any_candidate_match_rate"], 0.5)
+        self.assertIsNone(proactive_support_metrics([window(no, [])])["offer_f1"])
+
+    def test_urgency_uses_the_first_offer_on_heldout_positive_windows(self):
+        def window(urgencies, label, *, wanted=True, training=False):
+            offers = [{"tasks": ["Other task"], "urgency": u} for u in urgencies]
+            return score_proactive_support(
+                {"trigger_id": "w", "support": offers},
+                {"worth_raising": wanted, "urgency": label},
+                training,
+            )
+
+        rows = [
+            window(["can_wait"], "can_wait"),
+            window(["can_wait", "now"], "now"),
+            window([], "now"),
+            window(["now"], "now", training=True),
+            window(["now"], "now", wanted=False),
+            window(["now"], None),
+        ]
+        self.assertEqual(
+            [r["urgency_correct"] for r in rows], [True, False, False, None, None, None]
+        )
+        summary = proactive_support_metrics(rows)
+        self.assertEqual(summary["urgency_windows"], 3)
+        self.assertEqual(summary["urgency_offers"], 2)
+        self.assertEqual(summary["urgency_hits"], 1)
+        self.assertEqual(summary["urgency_accuracy"], 1 / 3)
+        self.assertEqual(summary["urgency_accuracy_when_offered"], 1 / 2)
+        self.assertIsNone(
+            proactive_support_metrics(rows[2:])["urgency_accuracy_when_offered"]
+        )
+        self.assertIsNone(proactive_support_metrics(rows[3:])["urgency_accuracy"])
+
+    def test_semantic_judge_grades_only_heldout_nonexact_offers(self):
+        ref = {"worth_raising": True, "candidate_tasks": ["Send the notes"]}
+        pred = {
+            "trigger_id": "w",
+            "support": [{"tasks": ["Email the notes", "Delete them"]}],
+        }
+        response = {"choices": [{"message": {"content": '{"matches":[true,false]}'}}]}
+        judge = partial(
+            semantic_matches, "http://localhost:8080/v1", "test-judge", timeout=5
+        )
+        with patch(
+            "usersense.metrics.task_match.urlopen",
+            return_value=BytesIO(json.dumps(response).encode()),
+        ) as call:
+            self.assertIsNone(
+                score_proactive_support(pred, ref, True, judge)["any_candidate_match"]
+            )
+            exact = {
+                "trigger_id": "w",
+                "support": [{"tasks": ["Other", "Send the notes!"]}],
+            }
+            self.assertTrue(
+                score_proactive_support(exact, ref, False, judge)["any_candidate_match"]
+            )
+            call.assert_not_called()
+            row = score_proactive_support(pred, ref, False, judge)
+        self.assertTrue(row["any_candidate_match"])
+        call.assert_called_once()
+        request = call.call_args.args[0]
+        content = json.loads(json.loads(request.data)["messages"][1]["content"])
+        self.assertEqual(
+            content,
+            {
+                "suggestions": ["Email the notes", "Delete them"],
+                "candidates": ["Send the notes"],
+            },
+        )
+        with patch(
+            "usersense.metrics.task_match.urlopen",
+            return_value=BytesIO(b'{"choices":[]}'),
+        ):
+            with self.assertRaisesRegex(ValueError, "Task judge"):
+                score_proactive_support(pred, ref, False, judge)
+
+    def test_feedback_is_delivered_before_later_decisions_and_heldout_tasks_are_private(
+        self,
+    ):
+        cli = [
+            sys.executable,
+            "-m",
+            "usersense.cli",
+            "--data",
+            str(Path(__file__).parent / "fixtures"),
+            "--persona",
+            "demo",
+        ]
+        events = [
+            json.loads(line)
+            for line in subprocess.check_output(
+                cli + ["--all-days", "--preview"]
+            ).splitlines()
+        ]
+        self.assertEqual(
+            [e["kind"] for e in events],
+            ["activity", "activity", "preference_feedback", "activity"],
+        )
+        feedback = events[2]
+        PreferenceFeedback.model_validate(feedback)
+        self.assertEqual(
+            [e["worth_raising"] for e in feedback["payload"]["examples"]], [True, False]
+        )
+        self.assertNotIn("Complete the backup section", json.dumps(events))
+        # This adapter can only produce the right decision if it receives the training
+        # labels and retains state. It reads its inputs from stdin.
+        worker = """
+import json,sys
+seen = set()
+example_task = None
+for line in sys.stdin:
+    e = json.loads(line)
+    if e["type"] == "start":
+        reply = {"type":"ready","in_reply_to":e["id"]}
+    elif e["kind"] == "preference_feedback":
+        examples = e["payload"]["examples"]
+        assert all(set(x["trigger_ids"]) <= seen for x in examples)
+        example_task = next(x["candidate_tasks"][0] for x in examples if x["worth_raising"])
+        continue
+    elif e["kind"] == "activity":
+        seen.add(e["id"])
+        offers = [{"tasks":[example_task.upper() + "!"],"urgency":"now"}] if example_task else []
+        reply = {"type":"prediction","trigger_id":e["id"],"support":offers}
+    else:
+        reply = {"type":"answer","trigger_id":e["id"],"fields":{"app":None}}
+    print(json.dumps(reply),flush=True)
+"""
+        for selection in (["--all-days"], ["--day", "day-2", "--point", "1"]):
+            with self.subTest(selection=selection):
+                result = json.loads(
+                    subprocess.check_output(
+                        cli + selection + ["--agent", sys.executable, "-c", worker]
+                    )
+                )
+                summary = result["proactive_support"]
+                self.assertEqual(summary["feedback_examples"], 2)
+                self.assertEqual(summary["tp"], 1)
+                self.assertEqual(summary["fn"], 0)
+                self.assertEqual(summary["tn"], 0)
+                self.assertEqual(summary["offer_f1"], 1)
+                self.assertEqual(summary["any_candidate_match_rate"], 1)
+                self.assertEqual(summary["urgency_windows"], 1)
+                self.assertEqual(
+                    summary["urgency_accuracy"], 0
+                )  # Offered now, labeled can_wait.

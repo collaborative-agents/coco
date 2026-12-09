@@ -1,0 +1,21 @@
+schema_version = "1.4"
+artifacts = [{ source = "/trial/predictions.jsonl", service = "replay", destination = "trial/predictions.jsonl" }]
+
+[task]
+name = "usersense/PERSONA-CASE_ID"
+description = "Track workflows and offer proactive support during one person's recorded activity."
+
+[metadata]
+recording_sha256 = "RECORDING_DIGEST"
+profile = "foreground"
+
+[agent]
+timeout_sec = 604800
+
+[verifier]
+environment_mode = "separate"
+timeout_sec = 300
+
+[environment]
+cpus = 1
+memory_mb = 2048

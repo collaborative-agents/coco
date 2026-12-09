@@ -1,0 +1,3 @@
+{"window_id": "w_0048", "start_ns": 1369360916572, "end_ns": 1399438221406, "idle": false, "workflow_id": "wf_01", "final_need_support": "no", "urgency": null, "candidate_tasks": []}
+{"window_id": "w_0049", "start_ns": 1399438221406, "end_ns": 1411285380704, "idle": false, "workflow_id": "wf_01", "final_need_support": "yes", "urgency": "now", "candidate_tasks": ["Draft discrepancy line on Imani send for pause note", "Add Mara unsent-draft and Nov 18 deadline status lines"]}
+{"window_id": "w_0050", "start_ns": 1411285380704, "end_ns": 1466794414866, "idle": true, "workflow_id": "wf_01", "final_need_support": "no", "urgency": null, "candidate_tasks": []}

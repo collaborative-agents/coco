@@ -1,0 +1,16 @@
+[project]
+name = "usersense"
+version = "0.1.0"
+description = "Replay long-horizon user activity to study user modeling and proactive support"
+requires-python = ">=3.12"
+dependencies = ["networkx>=3.4,<4", "pyarrow>=20", "pydantic>=2.12,<3"]
+
+[project.scripts]
+usersense = "usersense.cli:main"
+
+[build-system]
+requires = ["setuptools>=70"]
+build-backend = "setuptools.build_meta"
+
+[tool.uv.workspace]
+members = []

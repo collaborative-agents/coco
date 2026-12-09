@@ -1,0 +1,12 @@
+{"monotonic_elapsed_seconds": 430.7213255839997, "status": "observed", "focused": {"window_id": 60817518, "app": "thunderbird", "wm_class": ["Msgcompose", "thunderbird"], "title": "Write: Re: Thursday and the casserole - Thunderbird"}}
+{"monotonic_elapsed_seconds": 1393.9202894640002, "status": "no_active_window", "focused": null}
+{"monotonic_elapsed_seconds": 1393.937933874, "status": "observed", "focused": {"window_id": 60818074, "app": "thunderbird", "wm_class": ["Thunderbird", "thunderbird"], "title": "Sending Message - Re: Thursday and the casserole"}}
+{"monotonic_elapsed_seconds": 1394.168749376, "status": "unavailable", "focused": null}
+{"monotonic_elapsed_seconds": 1394.1762136500001, "status": "observed", "focused": {"window_id": 60817430, "app": "thunderbird", "wm_class": ["Mail", "thunderbird"], "title": "Inbox - Kyle Joffrion — Local Mail - Mozilla Thunderbird"}}
+{"monotonic_elapsed_seconds": 1404.9767005710019, "status": "observed", "focused": {"window_id": 60817430, "app": "thunderbird", "wm_class": ["Mail", "thunderbird"], "title": "Sent - Kyle Joffrion — Local Mail - Mozilla Thunderbird"}}
+{"monotonic_elapsed_seconds": 1416.119802897003, "status": "observed", "focused": {"window_id": 60817430, "app": "thunderbird", "wm_class": ["Mail", "thunderbird"], "title": "Drafts - Kyle Joffrion — Local Mail - Mozilla Thunderbird"}}
+{"monotonic_elapsed_seconds": 1426.3079393980006, "status": "unavailable", "focused": null}
+{"monotonic_elapsed_seconds": 1426.3207494730013, "status": "observed", "focused": {"window_id": 60818147, "app": "thunderbird", "wm_class": ["Msgcompose", "thunderbird"], "title": "Write: (no subject)"}}
+{"monotonic_elapsed_seconds": 1426.598982902, "status": "observed", "focused": {"window_id": 60818147, "app": "thunderbird", "wm_class": ["Msgcompose", "thunderbird"], "title": "Write: Re: Portfolio conversation — November 24 - Thunderbird"}}
+{"monotonic_elapsed_seconds": 1437.490790314001, "status": "no_active_window", "focused": null}
+{"monotonic_elapsed_seconds": 1437.4929098499997, "status": "observed", "focused": {"window_id": 58720260, "app": "gnome-calendar", "wm_class": ["gnome-calendar", "gnome-calendar"], "title": "Calendar"}}

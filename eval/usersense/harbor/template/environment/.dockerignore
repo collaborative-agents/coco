@@ -1,0 +1,8 @@
+*
+!Dockerfile
+!constraints.txt
+!usersense/
+!usersense/__init__.py
+!usersense/models/
+!usersense/models/*.py
+!event_client.py

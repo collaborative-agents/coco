@@ -1,0 +1,5 @@
+{"status":"observed","monotonic_elapsed_seconds":0.5,"focused":{"app":"Editor","window_id":1,"title":"Recording guide"}}
+{"status":"observed","monotonic_elapsed_seconds":1.0,"focused":{"app":"Editor","window_id":1,"title":"Recording guide"}}
+{"status":"observed","monotonic_elapsed_seconds":1.5,"focused":{"app":"Editor","window_id":1,"title":"Recording guide"}}
+{"status":"observed","monotonic_elapsed_seconds":2.0,"focused":{"app":"Calls","window_id":2,"title":"Team call"}}
+{"status":"observed","monotonic_elapsed_seconds":2.5,"focused":{"app":"Calls","window_id":2,"title":"Team call"}}
