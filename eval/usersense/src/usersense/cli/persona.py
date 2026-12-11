@@ -7,6 +7,7 @@ from functools import partial
 from itertools import islice
 
 from usersense.data.trajectory import (
+    WindowImages,
     attach_screen,
     sample_day_excerpt,
     split_window_period,
@@ -94,10 +95,17 @@ def run_persona(args, persona):
         and (args.workflow_reference or review_path.is_file())
     ):
         refs = reviewed_intervals(review_path, days)
-    modalities = ["foreground", "screen"] if args.screen else ["foreground"]
+    modalities = (
+        ["foreground", "screen"]
+        if args.screen or args.window_images
+        else ["foreground"]
+    )
+
+    image_day = images = None
 
     def with_media(event):
-        if not args.screen:
+        nonlocal image_day, images
+        if not (args.screen or args.window_images):
             return event
         event = {
             **event,
@@ -106,7 +114,14 @@ def run_persona(args, persona):
                 "activity": event["payload"]["activity"].copy(),
             },
         }
-        attach_screen(subject / "simulation" / event["day"] / "session/raw", event)
+        raw = subject / "simulation" / event["day"] / "session/raw"
+        if args.window_images:
+            if image_day != event["day"]:
+                image_day = event["day"]
+                images = WindowImages(raw)
+            images.attach(event)
+        else:
+            attach_screen(raw, event)
         return event
 
     if args.reference:

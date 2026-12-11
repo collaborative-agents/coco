@@ -72,7 +72,13 @@ def main():
     parser.add_argument(
         "--test-windows", type=int, help="Number of held-out windows after feedback"
     )
-    parser.add_argument(
+    media = parser.add_mutually_exclusive_group()
+    media.add_argument(
+        "--window-images",
+        action="store_true",
+        help="Include up to three screenshots from within each activity window",
+    )
+    media.add_argument(
         "--screen", action="store_true", help="Include the latest aligned frame"
     )
     parser.add_argument(

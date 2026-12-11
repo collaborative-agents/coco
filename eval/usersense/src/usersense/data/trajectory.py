@@ -5,7 +5,7 @@ import json
 import subprocess
 from bisect import bisect_left
 from decimal import Decimal
-from itertools import islice
+from itertools import groupby, islice
 from math import ceil
 
 import pyarrow.parquet as pq
@@ -195,3 +195,125 @@ def attach_screen(raw, trigger):
         "frame_index": index,
         "jpeg_base64": base64.b64encode(jpg).decode("ascii"),
     }
+
+
+class WindowImages:
+    """Read the frame index once and sample within the current activity window."""
+
+    def __init__(self, raw):
+        self.video = raw / "video.mp4"
+        self.frames = []
+        columns = [
+            "valid",
+            "session_time_lower_ns",
+            "session_time_upper_ns",
+            "session_time_estimate_ns",
+            "frame_index",
+            "pts_ns",
+        ]
+        for batch in pq.ParquetFile(raw / "video_frames.parquet").iter_batches(
+            columns=columns
+        ):
+            for row in batch.to_pylist():
+                if row["valid"] and all(row[k] is not None for k in columns[1:]):
+                    self.frames.append(tuple(row[k] for k in columns[1:]))
+        self.frames.sort()
+
+    def select_frames(self, candidates):
+        """Keep a baseline and the two strongest Coco-style RGB MSE transitions."""
+        if len(candidates) < 2:
+            return candidates
+        ordered = sorted(candidates, key=lambda frame: frame[1])
+        _, first_index, first_pts = ordered[0]
+        end = ordered[-1][1] - first_index + 1
+        filters = [f"trim=end_frame={end}"]
+        if end != len(ordered):
+            # Ignore invalid frames and frames whose capture uncertainty crosses a boundary.
+            offsets = (index - first_index for _, index, _ in ordered)
+            ranges = []
+            for _, group in groupby(
+                enumerate(offsets), key=lambda pair: pair[1] - pair[0]
+            ):
+                values = [offset for _, offset in group]
+                ranges.append(f"between(n,{values[0]},{values[-1]})")
+            filters.append("select='" + "+".join(ranges) + "'")
+        # Compare adjacent eligible RGB frames at native resolution in a single decode.
+        filters.append("format=gbrp,split[previous][current]")
+        graph = ",".join(filters) + (
+            ";[previous]setpts=N/FRAME_RATE/TB[before];[current]trim=start_frame=1,setpts=N/FRAME_RATE/TB[after]"
+            ";[after][before]psnr=stats_file=-:shortest=1"
+        )
+        stats = subprocess.check_output(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-ss",
+                f"{first_pts // 1000}us",
+                "-i",
+                str(self.video),
+                "-filter_complex",
+                "[0:v:0]" + graph,
+                "-an",
+                "-fps_mode",
+                "passthrough",
+                "-f",
+                "null",
+                "-",
+            ],
+            text=True,
+        )
+        changes = []
+        for frame, line in zip(ordered[1:], stats.splitlines(), strict=True):
+            fields = dict(field.split(":") for field in line.split())
+            # Coco's calc_diff_scores sums channel MSEs and normalizes by pixel count.
+            score = sum(float(fields[key]) for key in ("mse_r", "mse_g", "mse_b"))
+            if score >= 8000:
+                changes.append((score, frame))
+        strongest = sorted(changes, key=lambda change: -change[0])[:2]
+        return sorted([ordered[0], *(frame for _, frame in strongest)])
+
+    def attach(self, event):
+        payload = event["payload"]
+        start, end = payload["start_ns"], payload["end_ns"]
+        first = bisect_left(self.frames, (start,))
+        stop = bisect_left(self.frames, (end,))
+        candidates = sorted(
+            (estimate, index, pts)
+            for _, upper, estimate, index, pts in self.frames[first:stop]
+            if upper < end
+        )
+        screens = []
+        for timestamp, index, pts in self.select_frames(candidates):
+            jpeg = subprocess.check_output(
+                [
+                    "ffmpeg",
+                    "-v",
+                    "error",
+                    "-ss",
+                    f"{pts // 1000}us",
+                    "-i",
+                    str(self.video),
+                    "-map",
+                    "0:v:0",
+                    "-frames:v",
+                    "1",
+                    "-vf",
+                    "scale='min(1280,iw)':-2",
+                    "-f",
+                    "image2pipe",
+                    "-c:v",
+                    "mjpeg",
+                    "pipe:1",
+                ]
+            )
+            if not jpeg:
+                raise ValueError(f"Could not decode frame {index} for {event['id']}")
+            screens.append(
+                {
+                    "frame_index": index,
+                    "session_time_ns": timestamp,
+                    "jpeg_base64": base64.b64encode(jpeg).decode("ascii"),
+                }
+            )
+        payload["activity"]["screens"] = screens

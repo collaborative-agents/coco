@@ -135,3 +135,20 @@ class HarborReplayTest(unittest.TestCase):
             self.assertEqual([w["training"] for w in case["windows"]], [True, False])
             with self.assertRaisesRegex(ValueError, "new task directory"):
                 build(DATA, "demo", task)
+
+    def test_percentage_split_uses_whole_selected_day(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            task = Path(tmp) / "slice"
+            build(
+                ROOT / "examples/data",
+                "01-kyel-snippet",
+                task,
+                "day-1",
+                train_percent=30,
+            )
+            case = json.loads((task / "tests/case.json").read_text())
+            self.assertEqual(list(case["days"]), ["day-1"])
+            self.assertEqual(case["feedback_examples"], 1)
+            self.assertEqual(
+                [w["training"] for w in case["windows"]], [True] + [False] * 4
+            )

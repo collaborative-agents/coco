@@ -53,6 +53,40 @@ def request_object(trigger_id, stage, prompt, complete):
             )
 
 
+def request_suggestion_title(trigger_id, prompt, complete):
+    """The replay scores the proposed task title, even if the UI card is incomplete."""
+    request = prompt + "\nUse the card title to name the concrete task you propose."
+    for attempt in range(1, 4):
+        raw, _ = complete(request)
+        try:
+            return instant._parse_instant_suggestion(raw)["title"]
+        except ValueError as exc:
+            # A missing body/prompt prevents UI rendering but the task can still be scored.
+            title = instant._strip_xml_artifacts(
+                instant._xml_tag("title", raw or "") or ""
+            )
+            if title:
+                print(
+                    f"{trigger_id}: using suggestion title from incomplete card ({exc})",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                return title
+            if attempt == 3:
+                raise ValueError(
+                    f"{trigger_id}: no usable suggestion after 3 attempts"
+                ) from exc
+            print(
+                f"{trigger_id}: invalid suggestion ({exc}), retry {attempt}/2",
+                file=sys.stderr,
+                flush=True,
+            )
+            request = (
+                prompt
+                + "\nReturn a complete XML card with a concrete <title> and the required <body> for content or <prompt> for delegate."
+            )
+
+
 class CocoBaseline:
     def __init__(self, adaptation="day1", quiet_training=False):
         self.workflows = {}
@@ -118,11 +152,13 @@ class CocoBaseline:
                 role_max_tokens=4096,
             ),
         )
-        memory = learner.learn(moments)
+        memory = learner.learn(moments, out_dir=os.getenv("USERSENSE_MEMORY_DIR"))
         if learner.skipped_batches:
             raise RuntimeError("Personalization could not process all training batches")
         if memory.bullets:
             self.preference_memory = memory.render(with_ids=False)
+        if self.preference_memory:
+            print(self.preference_memory, file=sys.stderr, flush=True)
         print(
             f"Personalization finished with {len(memory.bullets)} preference rules",
             file=sys.stderr,
@@ -131,16 +167,29 @@ class CocoBaseline:
 
     def predict(self, trigger):
         activity = trigger["payload"]["activity"].copy()
-        screen = activity.pop("screen", None)
+        single_screen = activity.pop("screen", None)
+        screens = activity.pop("screens", []) or (
+            [single_screen] if single_screen else []
+        )
         self.context = json.dumps(activity, ensure_ascii=False)
         with tempfile.TemporaryDirectory() as folder:
             images = []
-            if screen is not None:
-                image = Path(folder) / "screen.jpg"
+            captions = []
+            for number, screen in enumerate(screens, 1):
+                image = Path(folder) / f"screen-{number}.jpg"
+                if "session_time_ns" in screen:
+                    seconds = screen["session_time_ns"] / 1e9
+                    captions.append(
+                        f"Screenshot {number}: {seconds:.3f}s into the session"
+                    )
                 image.write_bytes(
                     base64.b64decode(screen["jpeg_base64"], validate=True)
                 )
                 images.append(str(image))
+            if captions:
+                self.context += (
+                    "\n<screenshots>\n" + "\n".join(captions) + "\n</screenshots>"
+                )
             raw, observation = request_object(
                 trigger["id"],
                 "observer",
@@ -257,14 +306,16 @@ class CocoBaseline:
                     memory=self.preference_memory,
                     has_screenshots=bool(images),
                 )
-                suggestion, _ = tutor.tutor_with_metrics(
-                    prompt
-                    + "\nUse the card title to name the concrete task you propose.",
-                    image_paths=images,
-                    operation="instant_suggestion",
+                title = request_suggestion_title(
+                    trigger["id"],
+                    prompt,
+                    partial(
+                        tutor.tutor_with_metrics,
+                        image_paths=images,
+                        operation="instant_suggestion",
+                    ),
                 )
-                card = instant._parse_instant_suggestion(suggestion)
-                suggestions.append({"tasks": [card["title"]], "urgency": urgency})
+                suggestions.append({"tasks": [title], "urgency": urgency})
         return {
             "type": "prediction",
             "trigger_id": trigger["id"],
@@ -314,6 +365,7 @@ def main():
         if not args.env_file.is_file():
             parser.error(f"No env file at {args.env_file}")
         load_dotenv(args.env_file)
+    os.environ.setdefault("COCO_LITELLM_RATE_LIMIT_RETRIES", "5")
     agent = CocoBaseline(args.adaptation, quiet_training=args.quiet_training)
     completed = 0
     day = None

@@ -1,0 +1,16 @@
+# Recording paths are relative to the Coco repository root.
+data = "eval/usersense/examples/data"
+persona = "01-kyel-snippet"
+day = "day-1"
+start_window = 1
+train_windows = 2
+test_windows = 3
+# For a full day, replace the three window settings above with train_percent = 30.
+agent = "sqlite"       # sqlite, coco, or openjev (see README)
+window_images = true
+max_queries_per_window = 2  # SQLite router; 0 disables SQL actions
+
+[inference]
+model = "hosted_vllm/nvidia/qwen/qwen3.6-35b-a3b"
+endpoint = "https://inference-api.nvidia.com/v1"
+api_key_env = "NV_INFERENCE_API_KEY"

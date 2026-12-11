@@ -1,13 +1,17 @@
 import json
 import logging
+import math
 import os
+import random
+import time
 from collections.abc import Callable, Sequence
+from email.utils import parsedate_to_datetime
 from typing import Any, Literal
 
 from external_api.model_thinking import is_hosted_qwen
 from external_api.qwen_thinking import QwenThinkingParser
 from external_api.types import TokenUsage
-from litellm import completion
+from litellm import RateLimitError, completion
 from pydantic import BaseModel, Field
 
 # Silence INFO logs from the litellm library only
@@ -49,6 +53,41 @@ class LiteLLMMessage(BaseModel):
     tool_call_id: str | None = None
     # Preserve provider signatures across Pi tool-result round trips.
     pi_message: dict[str, Any] | None = Field(default=None, exclude=True)
+
+
+def _completion_with_rate_limit_retry(kwargs):
+    retries = int(os.environ.get("COCO_LITELLM_RATE_LIMIT_RETRIES", "0"))
+    for attempt in range(max(0, retries) + 1):
+        try:
+            return completion(**kwargs)
+        except RateLimitError as exc:
+            if attempt >= retries:
+                raise
+            # Spread concurrent training calls across the next token windows.
+            delay = min(60, 10 * 2 ** min(attempt, 3)) + random.uniform(0, 5)
+            response = getattr(exc, "response", None)
+            if response is not None:
+                hint = response.headers.get("retry-after")
+                if hint:
+                    try:
+                        seconds = float(hint)
+                    except ValueError:
+                        try:
+                            seconds = (
+                                parsedate_to_datetime(hint).timestamp() - time.time()
+                            )
+                        except (TypeError, ValueError, OverflowError):
+                            seconds = 0
+                    if math.isfinite(seconds):
+                        delay = max(delay, seconds)
+            logging.getLogger(__name__).warning(
+                "Rate limited by %s. Retrying in %.1fs (%d/%d)",
+                kwargs["model"],
+                delay,
+                attempt + 1,
+                retries,
+            )
+            time.sleep(delay)
 
 
 def get_litellm_completion(
@@ -125,7 +164,7 @@ def get_litellm_completion(
 
     if stream and stream_read_timeout is not None:
         kwargs.update(timeout=stream_read_timeout, max_retries=0, num_retries=0)
-    response = completion(**kwargs)
+    response = _completion_with_rate_limit_retry(kwargs)
     template_options = (extra_body or {}).get("chat_template_kwargs", {})
     parser = (
         QwenThinkingParser(template_options.get("enable_thinking", False))

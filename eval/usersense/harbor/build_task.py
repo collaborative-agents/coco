@@ -5,12 +5,17 @@ import hashlib
 import json
 import re
 import shutil
+import sys
 import tempfile
 import tomllib
 from pathlib import Path
 
 import usersense
-from usersense.data.trajectory import split_window_period, support_window_points
+from usersense.data.trajectory import (
+    WindowImages,
+    split_window_period,
+    support_window_points,
+)
 from usersense.metrics.workflow import (
     period_references,
     published_intervals,
@@ -22,7 +27,20 @@ from usersense.replay import preference_feedback
 HERE = Path(__file__).resolve().parent
 
 
-def build(data, persona, out, day=None, period=None):
+def build(
+    data,
+    persona,
+    out,
+    day=None,
+    period=None,
+    *,
+    train_percent=None,
+    window_images=False,
+):
+    if train_percent is not None and (
+        not day or period is not None or not 0 < train_percent < 100
+    ):
+        raise ValueError("Use --train-percent (1–99) with --day and no window counts")
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", persona):
         raise ValueError(
             "Use a lowercase persona directory name with letters, digits or hyphens"
@@ -47,10 +65,18 @@ def build(data, persona, out, day=None, period=None):
         reviewed_intervals(reviewed_path, days) if reviewed_path.is_file() else {}
     )
     events = [
-        {"type": "start", "id": "start-1", "version": 1, "modalities": ["foreground"]}
+        {
+            "type": "start",
+            "id": "start-1",
+            "version": 1,
+            "modalities": (
+                ["foreground", "screen"] if window_images else ["foreground"]
+            ),
+        }
     ]
     case = {
         "persona": persona,
+        "profile": "foreground+screen" if window_images else "foreground",
         "days": {},
         "windows": [],
         "feedback_examples": 0,
@@ -62,6 +88,10 @@ def build(data, persona, out, day=None, period=None):
         points = support_window_points(
             subject / "simulation" / name / "session/raw", labels, persona, name
         )
+        if train_percent is not None:
+            points = list(points)
+            count = len(points) * train_percent // 100
+            period = (1, count, len(points) - count)
         if period:
             training, test = split_window_period(points, *period)
             case["split"] = {
@@ -136,18 +166,47 @@ def build(data, persona, out, day=None, period=None):
                 ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
             )
             (directory / "requirements.txt").write_text("\n".join(requirements) + "\n")
-        stream = "".join(
-            replay_event.validate_python(event).model_dump_json(exclude_unset=True)
-            + "\n"
-            for event in events
-        )
+        digest = hashlib.sha256()
+        image_day = None
+        window_number = 0
+        total = len(case["windows"])
+        with (service / "events.jsonl").open("wb") as stream:
+            for event in events:
+                if event.get("kind") == "activity":
+                    window_number += 1
+                    print(
+                        f"Exporting window {window_number}/{total} | {event['id']}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                if window_images and event.get("kind") == "activity":
+                    if image_day != event["day"]:
+                        image_day = event["day"]
+                        images = WindowImages(
+                            subject / "simulation" / image_day / "session/raw"
+                        )
+                    images.attach(event)
+                line = replay_event.validate_python(event).model_dump_json(
+                    exclude_unset=True
+                )
+                data_line = (line + "\n").encode()
+                stream.write(data_line)
+                digest.update(data_line)
+                if window_images and event.get("kind") == "activity":
+                    del event["payload"]["activity"]["screens"]
         private = json.dumps(case, ensure_ascii=False)
-        (service / "events.jsonl").write_text(stream)
         (verifier / "case.json").write_text(private)
-        digest = hashlib.sha256(stream.encode() + b"\0" + private.encode()).hexdigest()
+        digest.update(b"\0" + private.encode())
+        digest = digest.hexdigest()
         config = task / "task.toml"
         config.write_text(
             config.read_text()
+            .replace(
+                'profile = "foreground"',
+                'profile = "foreground+screen"'
+                if window_images
+                else 'profile = "foreground"',
+            )
             .replace("PERSONA", persona)
             .replace("CASE_ID", digest[:12])
             .replace("RECORDING_DIGEST", digest)
@@ -164,16 +223,36 @@ def main():
     parser.add_argument("--start-window", type=int)
     parser.add_argument("--train-windows", type=int)
     parser.add_argument("--test-windows", type=int)
+    parser.add_argument(
+        "--train-percent",
+        type=int,
+        help="Train on the earliest percentage of a day and test on the rest",
+    )
+    parser.add_argument(
+        "--window-images",
+        action="store_true",
+        help="Include up to three screenshots from within each activity window",
+    )
     args = parser.parse_args()
     period = (args.start_window, args.train_windows, args.test_windows)
-    if any(x is not None for x in (*period, args.day)) and not all(
-        x is not None for x in (*period, args.day)
+    if (
+        args.train_percent is None
+        and any(x is not None for x in (*period, args.day))
+        and not all(x is not None for x in (*period, args.day))
     ):
         parser.error(
             "Use --day, --start-window, --train-windows and --test-windows together"
         )
     try:
-        build(args.data, args.persona, args.out, args.day, period if args.day else None)
+        build(
+            args.data,
+            args.persona,
+            args.out,
+            args.day,
+            period if any(x is not None for x in period) else None,
+            train_percent=args.train_percent,
+            window_images=args.window_images,
+        )
     except (OSError, ValueError) as exc:
         parser.exit(1, f"{exc}\n")
     print(args.out)

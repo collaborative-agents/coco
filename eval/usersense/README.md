@@ -10,6 +10,18 @@ UserSense replays one person’s recorded computer activity across hours or days
 | User modeling | The agent can track which workflow the user is pursuing, including when they return to earlier work. The CLI and Harbor score workflow identity across all days with reference data. The Python replay API also accepts a final question, such as “Which draft did I return to, and what did I still need to add?”, and returns the agent’s answer from the same session. Question grading is outside the current CLI and Harbor reports. |
 | Timed task execution **(WIP)** | The agent receives a task at a particular point in the recording. |
 
+## Launch a Harbor run
+
+Configure your Harbor run in TOML. Copy [harbor/example.toml](harbor/example.toml) to `eval/usersense/harbor/local/my-run.toml`. The example runs the SQLite router on five bundled Kyel windows with screenshots. Edit the recording, split, agent, and model settings in your copy. Supply the credential named by `api_key_env` in your shell or the repository’s `.env`.
+
+From the Coco repository root, with uv, ffmpeg, and Docker Compose available, launch your configuration:
+
+```sh
+./eval/usersense/harbor/run.py eval/usersense/harbor/local/my-run.toml
+```
+
+The launcher prints the run directory under `logs/usersense/`. Under `jobs/<job>/<trial>/`, check `verifier/reward.json` for `completed: 1`, `verifier/report.json` for scores, and `agent/trace.sqlite` for the SQLite router’s decisions. [Harbor configuration guide](harbor/README.md)
+
 ## Run a replay
 
 Run the commands below from the repository root with Python 3.12+ and uv.
@@ -26,7 +38,7 @@ uv run --locked --project eval/usersense usersense \
 
 In `usersense-smoke.json`, expect eight entries in `windows` and a `proactive_support.feedback_examples` count of five for Day 1. The agent stays quiet on all three held-out Day 2 windows. It misses one positive and correctly stays quiet twice, so `proactive_support.offer_f1` is `0.0`. [Clips, accessibility data and timing](examples/data/01-kyel-snippet/README.md)
 
-To try Coco on the same snippet, configure the models and provider credentials in the repository’s `.env`, then run the following commands. [Qwen configuration](harbor/README.md#run-kyel-with-coco-and-qwen)
+To try Coco on the same snippet, configure the models and provider credentials in the repository’s `.env`, then run the following commands.
 
 ```sh
 uv sync --locked
@@ -38,9 +50,9 @@ uv run --locked --project eval/usersense usersense \
 
 ### 2. Mount the full recordings
 
-If the bucket is already mounted, set `DATA` to the existing mount and go to step 3. For the sibling collection repository, use `DATA="../Collecting-long-computer-use-trajectory/data"`.
+If the bucket is already mounted, set `DATA` to the existing mount and go to step 3.
 
-For a new mount on macOS, install the Hugging Face CLI, `hf-mount`, and `zstd` for the compressed activity logs. Log in with an account that has read access to the bucket. The mount command passes your active token to the daemon. [Trajectory bucket](https://huggingface.co/buckets/collaborative-agents/proactive-agent-data-engine-trajectories) · [hf-mount setup for macOS and Linux](https://github.com/huggingface/hf-mount)
+For a new mount, install the Hugging Face CLI, and run the following command.
 
 ```sh
 brew install hf hf-mount zstd
@@ -51,8 +63,6 @@ HF_TOKEN="$(hf auth token)" hf-mount start --read-only bucket \
   collaborative-agents/proactive-agent-data-engine-trajectories "$DATA"
 ls "$DATA"
 ```
-
-The mount contains five days each for `01-kyel` (5,455 windows) and `02-qiao` (4,718 windows). Keep it mounted until the replays finish. To unmount, run `hf-mount stop "$DATA"`.
 
 ### 3. Launch each persona
 
@@ -89,4 +99,4 @@ Each report contains per-window decisions and aggregate scores. Coco tracks work
 
 For a shorter Kyel run on the mount, replace `--all-days` with `--day day-1 --start-window 109 --train-windows 12 --test-windows 28` and choose a separate report filename. This learns from windows 109–120 and scores support on windows 121–148.
 
-To evaluate another adapter, replace the command and arguments after `--agent`. Use `--preview` in place of `--agent …` to inspect the event stream. For an isolated trial, export the recording as a Harbor task. [Harbor run guide](harbor/README.md)
+To evaluate another adapter, replace the command and arguments after `--agent`. Use `--preview` in place of `--agent …` to inspect the event stream.

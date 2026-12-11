@@ -7,7 +7,11 @@ from usersense.metrics.proactive_support import (
     proactive_support_metrics,
     score_proactive_support,
 )
-from usersense.metrics.workflow import daily_workflow_identity, workflow_identity
+from usersense.metrics.workflow import (
+    daily_workflow_identity,
+    period_references,
+    workflow_identity,
+)
 from usersense.models.replies import AdapterError, Prediction, validate_reply
 
 
@@ -54,7 +58,7 @@ def grade(case, predictions):
         rewards["workflow_identity"] = workflow["reward"]
     return rewards, {
         "persona": case["persona"],
-        "profile": "foreground",
+        "profile": case.get("profile", "foreground"),
         "days": list(daily),
         **({"split": case["split"]} if "split" in case else {}),
         "windows": windows,
@@ -74,7 +78,30 @@ def verify(case_path, transcript, output):
     case = json.loads(case_path.read_text())
     try:
         with transcript.open() as stream:
-            rewards, report = grade(case, list(map(json.loads, stream)))
+            predictions = list(map(json.loads, stream))
+        total = len(case["windows"])
+        if 0 < len(predictions) < total:
+            points = case["windows"][: len(predictions)]
+            days = {}
+            for day, refs in case["days"].items():
+                observed = [
+                    (p["event"], p["reference"])
+                    for p in points
+                    if p["event"]["day"] == day
+                ]
+                if observed:
+                    days[day] = period_references(observed, **refs)
+            _, report = grade({**case, "windows": points, "days": days}, predictions)
+            report["partial"] = {
+                "completed_windows": len(points),
+                "planned_windows": total,
+                "completed_training_windows": sum(p["training"] for p in points),
+                "completed_test_windows": sum(not p["training"] for p in points),
+                "last_trigger_id": points[-1]["event"]["id"],
+            }
+            rewards = {"completed": 0}
+        else:
+            rewards, report = grade(case, predictions)
     except (FileNotFoundError, ValueError, AdapterError) as exc:
         rewards, report = {"completed": 0}, {"error": str(exc)}
     output.mkdir(parents=True, exist_ok=True)
