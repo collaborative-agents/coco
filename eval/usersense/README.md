@@ -100,3 +100,5 @@ Each report contains per-window decisions and aggregate scores. Coco tracks work
 For a shorter Kyel run on the mount, replace `--all-days` with `--day day-1 --start-window 109 --train-windows 12 --test-windows 28` and choose a separate report filename. This learns from windows 109–120 and scores support on windows 121–148.
 
 To evaluate another adapter, replace the command and arguments after `--agent`. Use `--preview` in place of `--agent …` to inspect the event stream.
+
+Harbor runs can report semantic candidate-task match alongside normalized exact match. Configure the optional judge in the run TOML. [Harbor task judge settings](harbor/README.md#optional-semantic-task-judge)

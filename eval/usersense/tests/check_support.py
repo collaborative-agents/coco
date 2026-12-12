@@ -13,7 +13,7 @@ from usersense.metrics.proactive_support import (
     proactive_support_metrics,
     score_proactive_support,
 )
-from usersense.metrics.task_match import semantic_matches
+from usersense.metrics.task_match import judge_window_matches, semantic_matches
 from usersense.models.events import PreferenceFeedback
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
@@ -55,6 +55,44 @@ class SupportTest(unittest.TestCase):
         self.assertEqual(metrics["any_candidate_match_rate"], 0.5)
         self.assertIsNone(proactive_support_metrics([window(no, [])])["offer_f1"])
 
+    def test_episode_matching_and_boundaries(self):
+        def row(day, tasks, offer=False, failed=False, training=False):
+            ref = (
+                None
+                if tasks is None
+                else {"worth_raising": bool(tasks), "candidate_tasks": tasks}
+            )
+            pred = {
+                "trigger_id": day + "/w",
+                "support": [{"tasks": ["other"]}] if offer else [],
+            }
+            if failed:
+                pred["output_failure"] = {"kind": "invalid_output"}
+            return score_proactive_support(pred, ref, training)
+
+        rows = [
+            row("p/day-1", ["A", "B"]),
+            row(
+                "p/day-1", ["b!", "C"], offer=True
+            ),  # direct hit on the shared B episode
+            row("p/day-1", ["C"]),  # no common task across all three
+            row("p/day-1", []),
+            row("p/day-1", [], offer=True),  # two windows late for C
+            row("p/day-1", [], offer=True),  # duplicate/outside tolerance
+            row("p/day-2", ["D"]),  # day boundary
+            row("p/day-2", [], failed=True),  # charged, never credited
+            row("p/day-2", None),
+            row("p/day-2", [], offer=True),
+            row("p/day-2", ["E"], training=True),
+            row("p/day-2", ["F"]),
+        ]
+        scores = proactive_support_metrics(iter(rows))
+        self.assertEqual((scores["episode_count"], scores["episode_hits"]), (4, 2))
+        self.assertEqual(scores["episode_precision"], 2 / 5)
+        self.assertEqual(scores["episode_recall"], 2 / 4)
+        self.assertEqual(scores["episode_f1"], 4 / 9)
+        self.assertIsNone(proactive_support_metrics([])["episode_f1"])
+
     def test_urgency_uses_the_first_offer_on_heldout_positive_windows(self):
         def window(urgencies, label, *, wanted=True, training=False):
             offers = [{"tasks": ["Other task"], "urgency": u} for u in urgencies]
@@ -85,6 +123,43 @@ class SupportTest(unittest.TestCase):
             proactive_support_metrics(rows[2:])["urgency_accuracy_when_offered"]
         )
         self.assertIsNone(proactive_support_metrics(rows[3:])["urgency_accuracy"])
+
+    def test_harbor_judge_keeps_exact_scores_on_failure(self):
+        config = {"provider": "openai", "endpoint": "http://judge/v1", "model": "judge"}
+        ref = {"worth_raising": True, "candidate_tasks": ["Write a note"]}
+
+        def window(tid, tasks):
+            return score_proactive_support(
+                {"trigger_id": tid, "support": [{"tasks": tasks}] if tasks else []},
+                ref,
+                False,
+            )
+
+        windows = [
+            window("exact", ["Write a note"]),
+            window("silent", []),
+            window("other", ["Draft a memo"]),
+        ]
+        contexts = {w["trigger_id"]: {"activity": {"app": "editor"}} for w in windows}
+        with patch(
+            "usersense.metrics.task_match.semantic_matches", return_value=[True]
+        ) as judge:
+            metrics = judge_window_matches(windows, contexts, config)
+            self.assertEqual(judge.call_count, 1)
+            self.assertEqual(judge.call_args.args[-1], contexts["other"])
+            self.assertEqual(metrics["semantic_candidate_match_rate"], 2 / 3)
+        with patch(
+            "usersense.metrics.task_match.semantic_matches",
+            side_effect=ValueError("bad judge output"),
+        ) as judge:
+            metrics = judge_window_matches(windows, contexts, config)
+            self.assertEqual(judge.call_count, 3)
+            self.assertEqual(metrics["task_judge_errors"], 1)
+            self.assertIsNone(metrics["semantic_candidate_match_rate"])
+            self.assertIsNone(windows[-1]["semantic_candidate_match"])
+            self.assertEqual(
+                [w["any_candidate_match"] for w in windows], [True, False, False]
+            )
 
     def test_semantic_judge_grades_only_heldout_nonexact_offers(self):
         ref = {"worth_raising": True, "candidate_tasks": ["Send the notes"]}

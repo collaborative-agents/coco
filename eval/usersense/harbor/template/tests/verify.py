@@ -7,6 +7,7 @@ from usersense.metrics.proactive_support import (
     proactive_support_metrics,
     score_proactive_support,
 )
+from usersense.metrics.task_match import judge_window_matches
 from usersense.metrics.workflow import (
     daily_workflow_identity,
     period_references,
@@ -32,6 +33,11 @@ def grade(case, predictions):
         windows.append(
             score_proactive_support(pred, point["reference"], point["training"])
         )
+    failures = [
+        {"trigger_id": pred["trigger_id"], **pred["output_failure"]}
+        for pred in predictions
+        if "output_failure" in pred
+    ]
     support = proactive_support_metrics(windows)
     daily = {
         day: daily_workflow_identity(
@@ -45,6 +51,9 @@ def grade(case, predictions):
     rewards = {"completed": 1}
     for name in (
         "offer_f1",
+        "episode_precision",
+        "episode_recall",
+        "episode_f1",
         "any_candidate_match_rate",
         "urgency_accuracy",
         "urgency_accuracy_when_offered",
@@ -62,6 +71,7 @@ def grade(case, predictions):
         "days": list(daily),
         **({"split": case["split"]} if "split" in case else {}),
         "windows": windows,
+        **({"output_failures": failures} if failures else {}),
         "proactive_support": {
             **support,
             "training_day": case["training_day"],
@@ -104,6 +114,15 @@ def verify(case_path, transcript, output):
             rewards, report = grade(case, predictions)
     except (FileNotFoundError, ValueError, AdapterError) as exc:
         rewards, report = {"completed": 0}, {"error": str(exc)}
+    judge_path = case_path.with_name("task_judge.json")
+    if judge_path.is_file() and "windows" in report:
+        config = json.loads(judge_path.read_text())
+        contexts = json.loads(case_path.with_name("judge_context.json").read_text())
+        metrics = judge_window_matches(report["windows"], contexts, config)
+        report["proactive_support"].update(metrics)
+        rate = metrics["semantic_candidate_match_rate"]
+        if rewards["completed"] and rate is not None:
+            rewards["semantic_candidate_match_rate"] = rate
     output.mkdir(parents=True, exist_ok=True)
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     (output / "reward.json").write_text(json.dumps(rewards) + "\n")

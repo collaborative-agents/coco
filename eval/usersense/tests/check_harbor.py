@@ -105,6 +105,7 @@ class HarborReplayTest(unittest.TestCase):
             rewards = json.loads((output / "reward.json").read_text())
             self.assertEqual(rewards["workflow_identity"], 1)
             self.assertEqual(rewards["offer_f1"], 0)
+            self.assertEqual(rewards["episode_f1"], 0)
             self.assertEqual(rewards["completed"], 1)
             rows = transcript.read_text().splitlines()
             for invalid in (rows[:-1], rows[::-1], ["{"]):

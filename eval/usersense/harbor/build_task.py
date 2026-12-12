@@ -27,6 +27,35 @@ from usersense.replay import preference_feedback
 HERE = Path(__file__).resolve().parent
 
 
+def write_events(events_file, events, subject, window_images, total, digest):
+    image_day = None
+    window_number = 0
+    with events_file.open("wb") as stream:
+        for event in events:
+            if event.get("kind") == "activity":
+                window_number += 1
+                print(
+                    f"Exporting window {window_number}/{total} | {event['id']}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            if window_images and event.get("kind") == "activity":
+                if image_day != event["day"]:
+                    image_day = event["day"]
+                    images = WindowImages(
+                        subject / "simulation" / image_day / "session/raw"
+                    )
+                images.attach(event)
+            line = replay_event.validate_python(event).model_dump_json(
+                exclude_unset=True
+            )
+            data_line = (line + "\n").encode()
+            stream.write(data_line)
+            digest.update(data_line)
+            if window_images and event.get("kind") == "activity":
+                del event["payload"]["activity"]["screens"]
+
+
 def build(
     data,
     persona,
@@ -36,6 +65,8 @@ def build(
     *,
     train_percent=None,
     window_images=False,
+    reuse_task=None,
+    judge_context=False,
 ):
     if train_percent is not None and (
         not day or period is not None or not 0 < train_percent < 100
@@ -167,34 +198,45 @@ def build(
             )
             (directory / "requirements.txt").write_text("\n".join(requirements) + "\n")
         digest = hashlib.sha256()
-        image_day = None
-        window_number = 0
-        total = len(case["windows"])
-        with (service / "events.jsonl").open("wb") as stream:
-            for event in events:
-                if event.get("kind") == "activity":
-                    window_number += 1
-                    print(
-                        f"Exporting window {window_number}/{total} | {event['id']}",
-                        file=sys.stderr,
-                        flush=True,
-                    )
-                if window_images and event.get("kind") == "activity":
-                    if image_day != event["day"]:
-                        image_day = event["day"]
-                        images = WindowImages(
-                            subject / "simulation" / image_day / "session/raw"
-                        )
-                    images.attach(event)
-                line = replay_event.validate_python(event).model_dump_json(
-                    exclude_unset=True
-                )
-                data_line = (line + "\n").encode()
-                stream.write(data_line)
-                digest.update(data_line)
-                if window_images and event.get("kind") == "activity":
-                    del event["payload"]["activity"]["screens"]
         private = json.dumps(case, ensure_ascii=False)
+        events_file = service / "events.jsonl"
+        if judge_context:
+            contexts = {
+                e["id"]: {"trigger_id": e["id"], "day": e["day"], **e["payload"]}
+                for e in events
+                if e.get("kind") == "activity"
+            }
+            (verifier / "judge_context.json").write_text(json.dumps(contexts))
+        if reuse_task is None:
+            write_events(
+                events_file,
+                events,
+                subject,
+                window_images,
+                len(case["windows"]),
+                digest,
+            )
+        else:
+            cached_case = (reuse_task / "tests/case.json").read_text()
+            if json.loads(cached_case) != json.loads(private):
+                raise ValueError(
+                    "Prepared task does not match the requested persona, windows, split, labels or profile"
+                )
+            print(f"Reusing prepared events from {reuse_task}", flush=True)
+            with (
+                (reuse_task / "environment/replay/events.jsonl").open("rb") as src,
+                events_file.open("wb") as dst,
+            ):
+                while chunk := src.read(1024 * 1024):
+                    digest.update(chunk)
+                    dst.write(chunk)
+            cached_digest = digest.copy()
+            cached_digest.update(b"\0" + cached_case.encode())
+            metadata = tomllib.loads((reuse_task / "task.toml").read_text())["metadata"]
+            if cached_digest.hexdigest() != metadata["recording_sha256"]:
+                raise ValueError(
+                    "Prepared event stream failed its recording digest check"
+                )
         (verifier / "case.json").write_text(private)
         digest.update(b"\0" + private.encode())
         digest = digest.hexdigest()
@@ -233,6 +275,12 @@ def main():
         action="store_true",
         help="Include up to three screenshots from within each activity window",
     )
+    parser.add_argument(
+        "--reuse-task",
+        type=Path,
+        help="Reuse recordings from a prepared Harbor task directory",
+    )
+    parser.add_argument("--judge-context", action="store_true")
     args = parser.parse_args()
     period = (args.start_window, args.train_windows, args.test_windows)
     if (
@@ -252,6 +300,8 @@ def main():
             period if any(x is not None for x in period) else None,
             train_percent=args.train_percent,
             window_images=args.window_images,
+            reuse_task=args.reuse_task,
+            judge_context=args.judge_context,
         )
     except (OSError, ValueError) as exc:
         parser.exit(1, f"{exc}\n")

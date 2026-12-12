@@ -20,10 +20,19 @@ class SqliteObserverTest(unittest.TestCase):
             with self.subTest(budget=budget), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
                 choices = []
+                prompts = []
 
-                def model(name, instruction, context, images, *, choices=choices):
-                    schema = json.loads(instruction.split("Return JSON matching ")[1])
-                    can_query = "Query" in schema["$defs"]
+                def model(
+                    name,
+                    instruction,
+                    context,
+                    images,
+                    *,
+                    choices=choices,
+                    prompts=prompts,
+                ):
+                    prompts.append(instruction)
+                    can_query = context["sql_calls_remaining"] > 0
                     choices.append(can_query)
                     reply = (
                         {"action": "query", "sql": "SELECT 1"}
@@ -51,6 +60,115 @@ class SqliteObserverTest(unittest.TestCase):
                     store.deliver(event)
                     self.assertEqual(agent.predict(event)["support"], [])
                     self.assertEqual(choices, [True] * budget + [False])
+                    self.assertEqual(len(set(prompts)), 1)
+                    self.assertIn(f"at most {budget} SQL tool calls", prompts[0])
+                    agent.call = lambda *_: ('{"action":"query","sql":"SELECT 1"}', {})
+                    event["id"] = "over-budget"
+                    store.deliver(event)
+                    self.assertEqual(
+                        agent.predict(event)["output_failure"]["kind"], "invalid_output"
+                    )
+                    self.assertEqual(
+                        agent.trace.db.execute(
+                            "SELECT count(*) FROM event WHERE trigger_id=? AND kind='sql_request'",
+                            (event["id"],),
+                        ).fetchone()[0],
+                        budget,
+                    )
+
+    def test_freehand_pooled_budget_and_context(self):
+        freehand = runpy.run_path(str(ROOT / "examples/sqlite_observer.py"))[
+            "FreehandCandidate"
+        ]
+        reply = {"action": "silent", "summary": "Reading", "workflow": None}
+        answers = iter(
+            [
+                {
+                    **reply,
+                    "memory_edit": {"key": "context", "value": "Check the prior draft"},
+                },
+                {"action": "query", "sql": "SELECT label FROM replay.feedback"},
+                {
+                    "action": "query",
+                    "sql": "SELECT 42",
+                    "timeout_seconds": 3,
+                    "clear_query_history": True,
+                },
+                {**reply, "memory_edit": {"key": "context", "value": None}},
+                reply,
+            ]
+        )
+        requests = []
+
+        def model(name, prompt, context, images):
+            requests.append(json.loads(json.dumps(context)))
+            return json.dumps(next(answers)), {"prompt_tokens": 5}
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            with (
+                closing(Store(root / "replay.sqlite")) as store,
+                closing(freehand(root, "test", model, total_queries=2)) as agent,
+            ):
+                for tid in ("a", "b", "c"):
+                    event = {
+                        "type": "trigger",
+                        "id": tid,
+                        "kind": "activity",
+                        "payload": {"activity": {"app": "editor"}},
+                    }
+                    store.deliver(event)
+                    prediction = agent.predict(event)
+                    self.assertEqual(agent.predict(event), prediction)
+                    store.accept(prediction)
+                    if tid == "a":
+                        store.deliver(
+                            {
+                                "type": "trigger",
+                                "id": "label",
+                                "kind": "preference_feedback",
+                                "payload": {
+                                    "examples": [
+                                        {
+                                            "id": "feedback",
+                                            "trigger_ids": ["a"],
+                                            "worth_raising": True,
+                                        }
+                                    ]
+                                },
+                            }
+                        )
+                self.assertEqual(
+                    [r["sql_calls_remaining"] for r in requests], [2, 2, 1, 0, 0]
+                )
+                self.assertEqual(
+                    [r["context_note"] for r in requests],
+                    [
+                        None,
+                        "Check the prior draft",
+                        "Check the prior draft",
+                        "Check the prior draft",
+                        None,
+                    ],
+                )
+                self.assertTrue(
+                    all(
+                        not {
+                            "released_feedback_for_app",
+                            "recent_windows",
+                            "memory",
+                        }.intersection(r)
+                        for r in requests
+                    )
+                )
+                self.assertIn(
+                    "worth_raising", requests[2]["queries"][0]["result"]["rows"][0][0]
+                )
+                self.assertEqual(
+                    [q["sql"] for q in requests[3]["queries"]], ["SELECT 42"]
+                )
+                self.assertEqual(requests[3]["meter"]["previous_input_tokens"], 5)
+                self.assertEqual(agent.query_allowance(), 0)
 
     def test_history_feedback_reads_and_versioned_edits(self):
         jpeg = b"\xff\xd8\xfftest"
@@ -211,41 +329,81 @@ class SqliteObserverTest(unittest.TestCase):
                 )
                 self.assertIn("error", agent.query("SELECT * FROM trace.event", 0)[0])
 
-    def test_failed_attempt_survives_close(self):
-        helpers = runpy.run_path(str(ROOT / "examples/sqlite_observer.py"))
+    def test_retry_and_continue_after_output_failure(self):
+        service = runpy.run_path(
+            str(ROOT / "harbor/template/environment/replay/service.py")
+        )
+        grade = runpy.run_path(str(ROOT / "harbor/template/tests/verify.py"))["grade"]
+        events = [
+            {
+                "type": "trigger",
+                "kind": "activity",
+                "id": str(i),
+                "day": "day-1",
+                "payload": {"activity": {}, "start_ns": i, "end_ns": i + 1},
+            }
+            for i in range(3)
+        ]
+        answers = iter(
+            ["bad"] * 3
+            + [ConnectionError("offline")] * 3
+            + ["bad", '{"action":"silent","summary":"Reading","workflow":null}']
+        )
 
-        def invalid(prompt_model, prompt, context, images):
-            return "malformed JSON", {}
-
-        def failed(*args):
-            raise ConnectionError("model endpoint unavailable")
+        def model(*args):
+            answer = next(answers)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer, {}
 
         with tempfile.TemporaryDirectory() as folder:
-            trace = helpers["DecisionTrace"](Path(folder) / "trace.sqlite")
-            with closing(trace.db):
-                for call, error in [(invalid, ValueError), (failed, ConnectionError)]:
-                    with self.assertRaises(error):
-                        helpers["ask"](
-                            call,
-                            "model",
-                            "route",
-                            helpers["DECISION"],
-                            {},
-                            [],
-                            trace,
-                            "w",
-                            1,
-                        )
-            with closing(sqlite3.connect(Path(folder) / "trace.sqlite")) as db:
+            root = Path(folder)
+            journal = root / "predictions.jsonl"
+            with (
+                journal.open("w") as stream,
+                closing(Store(root / "replay.sqlite")) as store,
+                closing(Candidate(root, "test", model)) as agent,
+            ):
+                session = service["Session"](events, stream)
+                for event in events:
+                    store.deliver(event)
+                    reply = agent.predict(event)
+                    self.assertEqual(agent.predict(event), reply)
+                    session.submit(reply)
+                    store.accept(reply)
+                self.assertTrue(session.current()["done"])
+            predictions = [
+                json.loads(line) for line in journal.read_text().splitlines()
+            ]
+            case = {
+                "windows": [
+                    {
+                        "event": e,
+                        "reference": {"worth_raising": i == 0},
+                        "training": False,
+                    }
+                    for i, e in enumerate(events)
+                ],
+                "days": {"day-1": {"published": [], "reviewed": []}},
+                "persona": "demo",
+                "training_day": "day-1",
+                "feedback_examples": 0,
+                "reviewed_reference_available": False,
+            }
+            rewards, report = grade(case, predictions)
+            self.assertEqual(rewards["completed"], 1)
+            self.assertEqual(
+                [w["offer_outcome"] for w in report["windows"]], ["fn", "fp", "tn"]
+            )
+            self.assertEqual(
+                [f["kind"] for f in report["output_failures"]],
+                ["invalid_output", "model_error"],
+            )
+            with closing(sqlite3.connect(root / "trace.sqlite")) as db:
                 counts = dict(
                     db.execute("SELECT kind,count(*) FROM event GROUP BY kind")
                 )
-                self.assertEqual(
-                    counts,
-                    {
-                        "model_request": 4,
-                        "model_response": 3,
-                        "validation_error": 3,
-                        "model_error": 1,
-                    },
-                )
+                self.assertEqual(counts["model_request"], 8)
+                self.assertEqual(counts["output_failure"], 2)
+                self.assertEqual(counts["validation_error"], 4)
+                self.assertEqual(counts["model_error"], 3)

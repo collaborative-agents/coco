@@ -12,9 +12,29 @@ Copy [example.toml](example.toml) into `eval/usersense/harbor/local/` and edit i
 
 Set `data`, `persona`, and `day` to select a recording. Use `start_window` (one-based), `train_windows`, and `test_windows` for a contiguous excerpt, or use `train_percent` for a full day. For mounted recordings with compressed foreground timelines, install zstd. Set `agent` to `"sqlite"` or `"coco"`. Under `[inference]`, configure the model, endpoint, and the name of the environment variable holding the API key. The launcher reads the key from your shell or the repository’s `.env`.
 
-Set `window_images = true` to include foreground activity and up to three chronological JPEGs per window. The exporter selects the first eligible frame and up to two frames following the largest visual changes that reach the RGB MSE threshold of 8,000. Windows without eligible frames carry foreground activity alone.
+Harbor runs include foreground activity and up to three chronological JPEGs per window by default. Set `window_images = false` for a text-only run. The exporter selects the first eligible frame and up to two frames following the largest visual changes that reach the RGB MSE threshold of 8,000. Windows without eligible frames carry foreground activity alone.
 
 The launcher prints its directory under `logs/usersense/`. The task export is in `task/`, and Harbor writes its trial reports under `jobs/`.
+
+To rerun a prepared recording, pass `--reuse-task <previous-run>/task` to the launcher. Use the same persona, split, data and screenshot setting. The exporter checks the case and recording digest, copies the saved events (including JPEGs), and packages the current replay service and verifier. This uses the original snapshot of foreground activity and screenshots. Omit the flag to regenerate observations from changed recordings. Each launch creates a fresh trial and agent memory.
+
+### Optional semantic task judge
+
+Add this optional section to the run TOML to compute an additional task-match metric in the separate verifier. Existing trials and configs without a judge use normalized exact matching.
+
+```toml
+[task_judge]
+provider = "openjev"
+model = "openjev-4b"
+endpoint = "https://inference-api.nvidia.com/openjev/v1/systemone"
+api_key_env = "NV_INFERENCE_API_KEY"
+```
+
+The OpenJEV task judge receives text only, even when `window_images = true`. For each suggested and reference task pair, it uses the titles and the current window’s foreground activity and timing to decide whether the suggestions offer the same concrete action for the same target. The screenshot setting controls the rollout agent’s observations.
+
+For an OpenAI-compatible judge, use `provider = "openai"`, its model ID, and a base URL ending in `/v1`. The endpoint must be reachable from the verifier container. The launcher reads the optional credential from the host environment or repository `.env`.
+
+`any_candidate_match_rate` remains normalized exact match. `semantic_candidate_match_rate` gives credit for an exact match or a judge-confirmed equivalent proactive suggestion. Both use the same eligible held-out windows. Silence and failed predictions receive zero credit. Training windows are excluded. After three unsuccessful attempts the report records a per-window error, leaves the aggregate semantic rate undefined, and retains the exact and other rollout scores. Partial transcripts are graded over their accepted prefix.
 
 ## Replay protocol
 
@@ -65,6 +85,10 @@ The model returns one JSON object per step. The `action` field selects its schem
 - Each query returns up to 50 rows, 16,000 serialized row characters, and 3 JPEGs, with a two-second SQLite progress deadline.
 - For a historical screenshot, select `jpeg` from `replay.frame`. Current screenshots are already attached.
 
+The SQLite router allows three model-call attempts per decision step. If the last attempt fails, the replay commits an `output_failure` for that window and continues. The marker records the failure kind (`invalid_output` or `model_error`), attempt count, decision step, and final request sequence in `agent/trace.sqlite`. The same failure appears in the launcher log and the verifier report’s `output_failures` list. Individual attempts and raw responses are in the trace.
+
+On a labeled test window, the verifier charges a failed output as a false negative when support was wanted and a false positive otherwise. The window receives no workflow assignment. Training windows retain their usual exclusion from support scoring.
+
 ### Inspect a SQLite router decision
 
 Each trial writes three databases under its `agent/` directory:
@@ -86,7 +110,15 @@ sqlite3 -readonly trace.sqlite "SELECT seq, kind, data FROM event WHERE trigger_
 - **Ordering:** `seq` gives event order; `at_ns` is Unix time in nanoseconds. Responses and errors reference their request sequence. An interrupted window can end at a request.
 - **Scope:** the trace records the router/client boundary and contains original screenshots and prompts. The host-process adapter assumes trusted candidate code.
 
-### OpenJEV router
+### SQLite Freehand
+
+Choose `agent = "sqlite-freehand"` in the run TOML or pass `--agent sqlite-freehand` to the same launcher. Data, images, model configuration, `--reuse-task`, and verifier metrics work as for `sqlite`. This SQL-based variant supplies the current event, frames, schema, and the model's own optional `context` note. The model retrieves history and released feedback through read-only SQL and decides which evidence to carry forward. Replay exposes labels only after release.
+
+The trial-wide SQL budget equals `max_queries_per_window × number of selected windows`, including training. For example, a five-window replay configured with 2 has ten queries available from the start. All executed query attempts consume budget, including SQL errors. The request shows remaining calls, elapsed time, and token usage for the previous model response when available. A query can choose a deadline of up to 30 seconds and clear earlier query results and their JPEGs from the current context. The factual replay journal remains available for later retrieval.
+
+As with `sqlite`, either final decision can edit one keyed note. The latest accepted value under `context` is automatically included on subsequent windows; setting it to null clears it. Other notes and past decisions remain available via SQL. This implements the Freehand idea within the UserSense replay protocol using SQLite as the execution interface.
+
+### OpenJEV router (rollout agent)
 
 Copy the example TOML into `harbor/local/`, keep the dataset and split settings, and set these values:
 
