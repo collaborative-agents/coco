@@ -27,6 +27,7 @@ class SqliteObserverTest(unittest.TestCase):
                     instruction,
                     context,
                     images,
+                    history,
                     *,
                     choices=choices,
                     prompts=prompts,
@@ -85,7 +86,10 @@ class SqliteObserverTest(unittest.TestCase):
             [
                 {
                     **reply,
-                    "memory_edit": {"key": "context", "value": "Check the prior draft"},
+                    "memory_edit": {
+                        "key": "context",
+                        "value": {"note": "Check the prior draft"},
+                    },
                 },
                 {"action": "query", "sql": "SELECT label FROM replay.feedback"},
                 {
@@ -94,13 +98,20 @@ class SqliteObserverTest(unittest.TestCase):
                     "timeout_seconds": 3,
                     "clear_query_history": True,
                 },
-                {**reply, "memory_edit": {"key": "context", "value": None}},
+                {
+                    **reply,
+                    "memory_edit": {"key": "context", "value": None},
+                    "compact_to": "Remember the draft",
+                },
                 reply,
             ]
         )
         requests = []
 
-        def model(name, prompt, context, images):
+        histories = []
+
+        def model(name, prompt, context, images, history):
+            histories.append(list(history))
             requests.append(json.loads(json.dumps(context)))
             return json.dumps(next(answers)), {"prompt_tokens": 5}
 
@@ -141,26 +152,21 @@ class SqliteObserverTest(unittest.TestCase):
                 self.assertEqual(
                     [r["sql_calls_remaining"] for r in requests], [2, 2, 1, 0, 0]
                 )
+                note = {"context": {"note": "Check the prior draft"}}
                 self.assertEqual(
-                    [r["context_note"] for r in requests],
-                    [
-                        None,
-                        "Check the prior draft",
-                        "Check the prior draft",
-                        "Check the prior draft",
-                        None,
-                    ],
+                    [r["memory"] for r in requests], [{}, note, note, note, {}]
                 )
+                self.assertEqual(histories[0], [])
+                self.assertIn("Reading", histories[1][-1]["content"])
+                self.assertIn("SELECT label", histories[2][-1]["content"])
+                self.assertNotIn("SELECT label", json.dumps(histories[3]))
                 self.assertTrue(
-                    all(
-                        not {
-                            "released_feedback_for_app",
-                            "recent_windows",
-                            "memory",
-                        }.intersection(r)
-                        for r in requests
-                    )
+                    requests[1]["new_preference_feedback"][0]["worth_raising"]
                 )
+                self.assertIn("Remember the draft", histories[-1][-1]["content"])
+                self.assertNotIn("Check the prior draft", json.dumps(histories[-1]))
+                self.assertTrue(all("recent_windows" not in r for r in requests))
+                self.assertEqual(json.loads((root / "memory.json").read_text()), {})
                 self.assertIn(
                     "worth_raising", requests[2]["queries"][0]["result"]["rows"][0][0]
                 )
@@ -202,7 +208,7 @@ class SqliteObserverTest(unittest.TestCase):
             ]
         )
 
-        def model(name, instruction, context, images):
+        def model(name, instruction, context, images, history):
             requests.append((json.loads(json.dumps(context)), list(images)))
             return json.dumps(next(answers)), {"total_tokens": 42}
 
@@ -243,7 +249,7 @@ class SqliteObserverTest(unittest.TestCase):
                     reply = agent.predict(event)
                     self.assertEqual(agent.predict(event), reply)
                     if tid == "a":
-                        self.assertEqual(agent.context(100)["memory"], [])
+                        self.assertEqual(json.loads(agent.memory_path.read_text()), {})
                     if tid == "b":
                         self.assertEqual(
                             reply["support"],
@@ -274,9 +280,10 @@ class SqliteObserverTest(unittest.TestCase):
                 self.assertTrue(
                     requests[1][0]["released_feedback_for_app"][0]["worth_raising"]
                 )
-                self.assertEqual(requests[1][0]["memory"][0]["value"], "draft")
-                self.assertEqual(requests[3][0]["memory"][0]["value"], "review")
-                self.assertEqual(agent.context(100)["memory"], [])
+                self.assertEqual(requests[1][0]["memory"]["doc"], "draft")
+                self.assertEqual(requests[3][0]["memory"]["doc"], "review")
+                agent.sync_memory()
+                self.assertEqual(json.loads(agent.memory_path.read_text()), {})
                 self.assertEqual(
                     requests[2][0]["queries"][0]["result"]["rows"],
                     [[{"image_index": 1}, 1]],

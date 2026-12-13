@@ -106,11 +106,44 @@ def proactive_support_metrics(windows):
             episodes += total
             hits += covered
     counts = dict.fromkeys(("tp", "fp", "fn", "tn"), 0)
+    # Only an actual offer on a scored positive window can cover a card.
+    covered_cards = {
+        card
+        for w in windows
+        if w["offer_outcome"] == "tp"
+        for card in w["support_reference"].get("opportunity_ids", [])
+    }
+    annotated_cards = set()
+    singleton_hits = singleton_count = 0
+    strict_counts = counts.copy()
+    wrong_yes = all_yes = 0
     eligible = any_hit = 0
     urgency_windows = urgency_offers = urgency_hits = 0
     for window in windows:
-        if window["offer_outcome"] is not None:
-            counts[window["offer_outcome"]] += 1
+        outcome = window["offer_outcome"]
+        adjusted = outcome
+        if outcome is not None:
+            strict_counts[outcome] += 1
+            if outcome in ("tp", "fn"):
+                memberships = window["support_reference"].get("opportunity_ids", [])
+                if memberships:
+                    annotated_cards.update(memberships)
+                else:
+                    singleton_count += 1
+                    singleton_hits += outcome == "tp"
+            if window["prediction"]["support"]:
+                all_yes += 1
+                wrong_yes += outcome == "fp"
+            elif outcome == "fn" and "output_failure" not in window["prediction"]:
+                if covered_cards.intersection(
+                    window["support_reference"].get("opportunity_ids", [])
+                ):
+                    adjusted = "tp"
+            counts[adjusted] += 1
+        window["span_offer_outcome"] = adjusted
+        window["support_decision_correct"] = (
+            adjusted in ("tp", "tn") if adjusted else None
+        )
         if window["any_candidate_match"] is not None:
             eligible += 1
             any_hit += window["any_candidate_match"]
@@ -121,9 +154,30 @@ def proactive_support_metrics(windows):
     denominator = 2 * counts["tp"] + counts["fp"] + counts["fn"]
     # A failed output on a negative retains its false-positive penalty but
     # cannot match an episode. Duplicates also stay in the precision denominator.
-    charged_offers = counts["tp"] + counts["fp"]
+    charged_offers = strict_counts["tp"] + strict_counts["fp"]
+    strict_denominator = charged_offers + strict_counts["tp"] + strict_counts["fn"]
+    card_count = len(annotated_cards) + singleton_count
+    card_hits = len(covered_cards) + singleton_hits
+    card_charged = card_hits + counts["fp"]
+    positives = counts["tp"] + counts["fn"]
+    predicted = counts["tp"] + counts["fp"]
     return {
         **counts,
+        "offer_precision": counts["tp"] / predicted if predicted else None,
+        "offer_recall": counts["tp"] / positives if positives else None,
+        "strict_window_f1": 2 * strict_counts["tp"] / strict_denominator
+        if strict_denominator
+        else None,
+        "opportunity_count": card_count,
+        "opportunity_hits": card_hits,
+        "opportunity_precision": card_hits / card_charged if card_charged else None,
+        "opportunity_recall": card_hits / card_count if card_count else None,
+        "opportunity_f1": 2 * card_hits / (card_count + card_charged)
+        if card_count + card_charged
+        else None,
+        "wrong_yes": wrong_yes,
+        "all_yes": all_yes,
+        "false_alarm_rate": wrong_yes / all_yes if all_yes else None,
         "episode_tolerance_windows": EPISODE_TOLERANCE,
         "episode_count": episodes,
         "episode_hits": hits,

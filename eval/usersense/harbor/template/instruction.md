@@ -12,7 +12,7 @@ The final response has `done: true`; consume any feedback included with it.
 - For each `activity`, reply with a `prediction` linked to its exact `trigger_id`.
   Introduce a workflow with an ID and goal, reuse the ID on returning to the
   same goal, omit the field to continue it, or send null for unknown.
-- Consume `preference_feedback` without replying. Its labels cover only past activities.
+- Consume `preference_feedback` without replying. Each labeled training activity releases its own feedback after its prediction is accepted.
 - A prediction might look like
   `{"type":"prediction","trigger_id":"<current ID>","workflow":{"id":"w1","goal":"Prepare the guide"},"support":[{"tasks":["Add the backup procedure"],"urgency":"can_wait"}]}`.
 

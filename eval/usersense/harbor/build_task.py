@@ -154,11 +154,11 @@ def build(
                     "training": i < len(training),
                 }
             )
-            if i + 1 == len(training):
-                feedback = preference_feedback(training)
+            if i < len(training):
+                feedback = preference_feedback(event, reference)
                 if feedback:
                     events.append(feedback)
-                    case["feedback_examples"] = len(feedback["payload"]["examples"])
+                    case["feedback_examples"] += 1
         spans = {
             "reviewed": reviewed.get(name, []),
             "published": published_intervals(labels),
@@ -218,7 +218,15 @@ def build(
             )
         else:
             cached_case = (reuse_task / "tests/case.json").read_text()
-            if json.loads(cached_case) != json.loads(private):
+            # Grouping is private scoring metadata. Rebuild it from current labels
+            # even when the cached observations predate opportunity-span scoring.
+            cached_selection = json.loads(cached_case)
+            selection = json.loads(private)
+            for snapshot in (cached_selection, selection):
+                for window in snapshot["windows"]:
+                    if window["reference"] is not None:
+                        window["reference"].pop("opportunity_ids", None)
+            if cached_selection != selection:
                 raise ValueError(
                     "Prepared task does not match the requested persona, windows, split, labels or profile"
                 )
@@ -227,10 +235,28 @@ def build(
                 (reuse_task / "environment/replay/events.jsonl").open("rb") as src,
                 events_file.open("wb") as dst,
             ):
-                while chunk := src.read(1024 * 1024):
-                    digest.update(chunk)
-                    dst.write(chunk)
-            cached_digest = digest.copy()
+                # Keep the original activity bytes (including screenshots), but
+                # regenerate releases so v1 caches also use per-prediction feedback.
+                cached_digest = hashlib.sha256()
+                releases = {
+                    e["payload"]["examples"][0]["id"]: e
+                    for e in events
+                    if e.get("kind") == "preference_feedback"
+                }
+                for line in src:
+                    cached_digest.update(line)
+                    event = json.loads(line)
+                    if event.get("kind") == "preference_feedback":
+                        continue
+                    dst.write(line)
+                    digest.update(line)
+                    if feedback := releases.get(event["id"]):
+                        release = replay_event.validate_python(feedback)
+                        data_line = (
+                            release.model_dump_json(exclude_unset=True) + "\n"
+                        ).encode()
+                        dst.write(data_line)
+                        digest.update(data_line)
             cached_digest.update(b"\0" + cached_case.encode())
             metadata = tomllib.loads((reuse_task / "task.toml").read_text())["metadata"]
             if cached_digest.hexdigest() != metadata["recording_sha256"]:

@@ -13,36 +13,30 @@ from usersense.models.replies import (
 )
 
 
-def preference_feedback(training):
-    """Reveal support annotations only after the corresponding activity predictions."""
-    examples = []
-    for event, ref in training:
-        if ref is None:
-            continue
-        example = {
-            "id": ref["trigger_id"],
-            "day": event["day"],
-            "at_ms": event["at_ms"],
-            "trigger_ids": [event["id"]],
-            "worth_raising": ref["worth_raising"],
-            "candidate_tasks": ref.get("candidate_tasks", []),
-        }
-        if "urgency" in ref:
-            example["urgency"] = ref["urgency"]
-        examples.append(example)
-    if examples:
-        last = training[-1][0]
-        return {
-            "type": "trigger",
-            "kind": "preference_feedback",
-            "source": "evaluator",
-            "id": last["id"] + "/preference_feedback",
-            "day": last["day"],
-            "day_start_offset_ms": last["day_start_offset_ms"],
-            "at_ms": last["at_ms"],
-            "payload": {"examples": examples},
-        }
-    return None
+def preference_feedback(event, reference):
+    """Build feedback for the just-completed training window, if labeled."""
+    if reference is None:
+        return None
+    example = {
+        "id": reference["trigger_id"],
+        "day": event["day"],
+        "at_ms": event["at_ms"],
+        "trigger_ids": [event["id"]],
+        "worth_raising": reference["worth_raising"],
+        "candidate_tasks": reference.get("candidate_tasks", []),
+    }
+    if "urgency" in reference:
+        example["urgency"] = reference["urgency"]
+    return {
+        "type": "trigger",
+        "kind": "preference_feedback",
+        "source": "evaluator",
+        "id": event["id"] + "/preference_feedback",
+        "day": event["day"],
+        "day_start_offset_ms": event["day_start_offset_ms"],
+        "at_ms": event["at_ms"],
+        "payload": {"examples": [example]},
+    }
 
 
 async def replay(command, activities, question, modalities, timeout):

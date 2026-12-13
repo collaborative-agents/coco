@@ -35,7 +35,7 @@ def main():
     args = parser.parse_args()
     with args.config.open("rb") as stream:
         config = tomllib.load(stream)
-    agent = args.agent or config.get("agent", "coco")
+    agent = args.agent or config.get("agent", "sqlite")
     window_images = (
         config.get("window_images", True)
         if args.window_images is None
@@ -145,7 +145,6 @@ def main():
     adapter = [
         sys.executable,
         str(HERE.parent / "examples/coco_baseline.py"),
-        "--quiet-training",
     ]
     if agent in ("sqlite", "sqlite-freehand"):
         adapter = [

@@ -99,6 +99,17 @@ class CocoBaseline:
             raise ValueError("Set OBSERVER_MODEL or pass --env-file .env")
         self.tutor_model = os.environ.get("TUTOR_MODEL") or self.model
 
+        self.learner = SelfEvolvingLearner(
+            prediction_model=self.model,
+            config=EvolveConfig(
+                batch_size=4,
+                reflect_correct=4,
+                concurrency=4,
+                gen_max_tokens=2048,
+                role_max_tokens=4096,
+            ),
+        )
+
     def learn_preferences(self, event):
         self.quiet_training = False
         if self.training_context is None:
@@ -134,7 +145,7 @@ class CocoBaseline:
                     target_suggestion="\n".join(tasks) if wanted else "",
                 )
             )
-        self.training_context = None
+        self.training_context.clear()
         if not moments:
             return
         print(
@@ -142,18 +153,8 @@ class CocoBaseline:
             file=sys.stderr,
             flush=True,
         )
-        learner = SelfEvolvingLearner(
-            prediction_model=self.model,
-            config=EvolveConfig(
-                batch_size=4,
-                reflect_correct=4,
-                concurrency=4,
-                gen_max_tokens=2048,
-                role_max_tokens=4096,
-            ),
-        )
-        memory = learner.learn(moments, out_dir=os.getenv("USERSENSE_MEMORY_DIR"))
-        if learner.skipped_batches:
+        memory = self.learner.learn(moments, out_dir=os.getenv("USERSENSE_MEMORY_DIR"))
+        if self.learner.skipped_batches:
             raise RuntimeError("Personalization could not process all training batches")
         if memory.bullets:
             self.preference_memory = memory.render(with_ids=False)

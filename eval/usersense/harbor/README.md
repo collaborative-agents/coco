@@ -4,13 +4,13 @@ One trial evaluates one agent on one persona’s ordered activity. The task owns
 
 ## Configure a run
 
-Copy [example.toml](example.toml) into `eval/usersense/harbor/local/` and edit it there. The example uses the bundled Kyel recording, the SQLite router, and Qwen. With uv, Docker Compose, and ffmpeg available, run from the repository root:
+Copy [example.toml](example.toml) into `eval/usersense/harbor/local/` and edit it there. The example uses the bundled Kyel recording, the SQLite agent, and Qwen. With uv, Docker Compose, and ffmpeg available, run from the repository root:
 
 ```sh
 ./eval/usersense/harbor/run.py eval/usersense/harbor/local/my-run.toml
 ```
 
-Set `data`, `persona`, and `day` to select a recording. Use `start_window` (one-based), `train_windows`, and `test_windows` for a contiguous excerpt, or use `train_percent` for a full day. For mounted recordings with compressed foreground timelines, install zstd. Set `agent` to `"sqlite"` or `"coco"`. Under `[inference]`, configure the model, endpoint, and the name of the environment variable holding the API key. The launcher reads the key from your shell or the repository’s `.env`.
+Set `data`, `persona`, and `day` to select a recording. Use `start_window` (one-based), `train_windows`, and `test_windows` for a contiguous excerpt, or use `train_percent` for a full day. For mounted recordings with compressed foreground timelines, install zstd. Select `sqlite` (default) or `sqlite-freehand` for a continuous conversation with SQL access. Under `[inference]`, configure the model, endpoint, and the name of the environment variable holding the API key. The launcher reads the key from your shell or the repository’s `.env`.
 
 Harbor runs include foreground activity and up to three chronological JPEGs per window by default. Set `window_images = false` for a text-only run. The exporter selects the first eligible frame and up to two frames following the largest visual changes that reach the RGB MSE threshold of 8,000. Windows without eligible frames carry foreground activity alone.
 
@@ -36,6 +36,12 @@ For an OpenAI-compatible judge, use `provider = "openai"`, its model ID, and a b
 
 `any_candidate_match_rate` remains normalized exact match. `semantic_candidate_match_rate` gives credit for an exact match or a judge-confirmed equivalent proactive suggestion. Both use the same eligible held-out windows. Silence and failed predictions receive zero credit. Training windows are excluded. After three unsuccessful attempts the report records a per-window error, leaves the aggregate semantic rate undefined, and retains the exact and other rollout scores. Partial transcripts are graded over their accepted prefix.
 
+### Offer timing and false alarms
+
+The verifier reads each support card’s `windows` list from `opportunities.jsonl`. One actual offer in any held-out positive member window covers that card. The window-weighted `offer_precision`, `offer_recall`, and `offer_f1` credit all its positive member windows. For equal weight per card, use `opportunity_precision`, `opportunity_recall`, and `opportunity_f1`. A positive window without a card is a singleton. Explicit output failures retain their window-level penalties.
+
+`false_alarm_rate` is the fraction of actual held-out yes decisions on labeled windows that occurred on a negative window (`wrong_yes / all_yes`). It is undefined when the agent never offered. `strict_window_f1` retains the original per-window score. Per-window reports include the original `offer_outcome` and the credited `span_offer_outcome`. Task and urgency judgments still use the actual suggestions.
+
 ## Replay protocol
 
 | Exchange | Behavior |
@@ -46,6 +52,18 @@ For an OpenAI-compatible judge, use `provider = "openai"`, its model ID, and a b
 | `done: true` | Consume any final feedback and exit. |
 
 The candidate container includes the importable Python message models and a small HTTP client. The sidecar holds the ordered evidence and journals predictions. A separate verifier reads that journal and the hidden references. It reports support offer F1, any-candidate task match using normalized text, and urgency accuracy. Workflow is graded on every day with reference data, including training windows. A persona-wide score requires reviewed cross-day IDs. Undefined metrics appear as `null` in the report and are omitted from Harbor’s numeric rewards. An incomplete transcript earns `completed: 0`. This task currently exports foreground activity and grades workflow and proactive support. [Candidate instructions](template/instruction.md) · [Harbor sidecar artifacts](https://docs.harborframework.com/jobs/artifact-collection) · [Separate verifiers](https://docs.harborframework.com/tasks/separate-verifier)
+
+## Replay v2 for SQLite and SQLite Freehand
+
+One conversation spans the rollout, including the training cutoff and day boundaries. Each labeled training window follows this sequence:
+
+```text
+activity → accepted prediction → feedback for that prediction → next activity
+```
+
+The model sees its earlier turns, current screenshots and its trial-local `memory.json`. Its final decision can include a `memory_edit` to set a JSON value by key (null deletes). It can set `compact_to` to its own summary to replace earlier turns while retaining the latest decision. If the provider rejects the context size, the adapter logs a recovery and retries with the current window and JSON memory. Earlier events remain queryable. Three unsuccessful attempts produce a scored output failure.
+
+Unlabeled training windows and held-out windows release no preference feedback. Feedback identifies its source window even if the model compacted its history. In Harbor, inspect `agent/memory.json` and `agent/trace.sqlite`. Prepared v1 recordings can supply the original screenshots; the exporter regenerates feedback in prediction order.
 
 ## SQLite router
 
@@ -58,9 +76,9 @@ Set `agent = "sqlite"` in the run TOML. For each activity window, the router tak
 | `current.event` | Trigger ID, day, window timing, foreground app, window ID, title, and foreground changes. |
 | `current.frames` | Frame metadata and ordinal for each current screenshot. With `window_images = true`, the prompt includes 0–3 JPEGs in chronological order. |
 | `recent_windows` | Up to 8 previously accepted windows, newest first. Each includes its trigger ID, activity summary, and prediction. |
-| `memory` | Up to 16 active entries. Each has a key, value, and the trigger ID of its latest accepted edit. |
+| `memory` | The trial-local JSON object with all accepted note edits. |
 | `released_feedback_for_app` | Up to 8 released label examples associated with the current app. Held-out references stay with the verifier. |
-| `sqlite_schema` | Table definitions for `replay` (delivered events, frames, released labels, accepted predictions) and `main` (observations and memory edits). |
+| `sqlite_schema` | Table definitions for `replay` (delivered events, frames, released labels, accepted predictions) and `main` (observation summaries and replies). |
 | `queries` | After a query, its SQL and result: column names, rows, and a truncation flag, or an error. A JPEG result cell gives the zero-based index of its image attachment. |
 
 ### Action space
@@ -91,12 +109,13 @@ On a labeled test window, the verifier charges a failed output as a false negati
 
 ### Inspect a SQLite router decision
 
-Each trial writes three databases under its `agent/` directory:
+Each trial writes these artifacts under its `agent/` directory:
 
 | File | Contents |
 | --- | --- |
 | `replay.sqlite` | Host journal of delivered evidence and accepted predictions. Join by trigger ID to verify acceptance. |
-| `memory.sqlite` | Candidate observations and versioned memory edits. |
+| `observations.sqlite` | Candidate observations and cached replies. |
+| `memory.json` | Agent-editable keyed notes. |
 | `trace.sqlite` | Diagnostic events and deduplicated JPEGs. Only `main` and `replay` are exposed to the router’s SQL action. |
 
 To inspect a window, run this in the trial’s `agent/` directory:
@@ -112,11 +131,11 @@ sqlite3 -readonly trace.sqlite "SELECT seq, kind, data FROM event WHERE trigger_
 
 ### SQLite Freehand
 
-Choose `agent = "sqlite-freehand"` in the run TOML or pass `--agent sqlite-freehand` to the same launcher. Data, images, model configuration, `--reuse-task`, and verifier metrics work as for `sqlite`. This SQL-based variant supplies the current event, frames, schema, and the model's own optional `context` note. The model retrieves history and released feedback through read-only SQL and decides which evidence to carry forward. Replay exposes labels only after release.
+Choose `agent = "sqlite-freehand"` in the run TOML or pass `--agent sqlite-freehand` to the same launcher. Data, images, model configuration, `--reuse-task`, and verifier metrics work as for `sqlite`. This SQL-based variant supplies the current event, frames, schema, and the model’s JSON memory. The model also receives newly released feedback and retrieves older events through read-only SQL and decides which evidence to carry forward. Replay exposes labels only after release.
 
 The trial-wide SQL budget equals `max_queries_per_window × number of selected windows`, including training. For example, a five-window replay configured with 2 has ten queries available from the start. All executed query attempts consume budget, including SQL errors. The request shows remaining calls, elapsed time, and token usage for the previous model response when available. A query can choose a deadline of up to 30 seconds and clear earlier query results and their JPEGs from the current context. The factual replay journal remains available for later retrieval.
 
-As with `sqlite`, either final decision can edit one keyed note. The latest accepted value under `context` is automatically included on subsequent windows; setting it to null clears it. Other notes and past decisions remain available via SQL. This implements the Freehand idea within the UserSense replay protocol using SQLite as the execution interface.
+As with `sqlite`, either final decision can edit a keyed note or compact the conversation. Past decisions remain available via SQL. This implements the Freehand idea within the UserSense replay protocol using SQLite as the execution interface.
 
 ### OpenJEV router (rollout agent)
 

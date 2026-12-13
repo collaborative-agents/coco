@@ -50,7 +50,14 @@ def grade(case, predictions):
     workflow["reference_available"] = case["reviewed_reference_available"]
     rewards = {"completed": 1}
     for name in (
+        "offer_precision",
+        "offer_recall",
         "offer_f1",
+        "strict_window_f1",
+        "false_alarm_rate",
+        "opportunity_precision",
+        "opportunity_recall",
+        "opportunity_f1",
         "episode_precision",
         "episode_recall",
         "episode_f1",

@@ -6,13 +6,13 @@ UserSense replays one person’s recorded computer activity across hours or days
 
 | Use case | How it uses the replay |
 | --- | --- |
-| Proactive support | At each activity window, the agent can suggest a task or stay quiet. In a full replay, it receives the first day’s support labels to learn the user’s preferences. Later labeled windows are scored for offer F1, candidate-task match and urgency accuracy. |
+| Proactive support | At each activity window, the agent can suggest a task or stay quiet. In a full replay, each labeled training prediction is followed by that window’s support feedback. Later labeled windows are scored for offer F1, candidate-task match and urgency accuracy. |
 | User modeling | The agent can track which workflow the user is pursuing, including when they return to earlier work. The CLI and Harbor score workflow identity across all days with reference data. The Python replay API also accepts a final question, such as “Which draft did I return to, and what did I still need to add?”, and returns the agent’s answer from the same session. Question grading is outside the current CLI and Harbor reports. |
 | Timed task execution **(WIP)** | The agent receives a task at a particular point in the recording. |
 
 ## Launch a Harbor run
 
-Configure your Harbor run in TOML. Copy [harbor/example.toml](harbor/example.toml) to `eval/usersense/harbor/local/my-run.toml`. The example runs the SQLite router on five bundled Kyel windows with screenshots. Edit the recording, split, agent, and model settings in your copy. Supply the credential named by `api_key_env` in your shell or the repository’s `.env`.
+Configure your Harbor run in TOML. Copy [harbor/example.toml](harbor/example.toml) to `eval/usersense/harbor/local/my-run.toml`. The example runs the SQLite agent in one continuous session on five bundled Kyel windows with screenshots. Edit the recording, split, agent, and model settings in your copy. Supply the credential named by `api_key_env` in your shell or the repository’s `.env`.
 
 From the Coco repository root, with uv, ffmpeg, and Docker Compose available, launch your configuration:
 
@@ -20,7 +20,7 @@ From the Coco repository root, with uv, ffmpeg, and Docker Compose available, la
 ./eval/usersense/harbor/run.py eval/usersense/harbor/local/my-run.toml
 ```
 
-The launcher prints the run directory under `logs/usersense/`. Under `jobs/<job>/<trial>/`, check `verifier/reward.json` for `completed: 1`, `verifier/report.json` for scores, and `agent/trace.sqlite` for the SQLite router’s decisions. [Harbor configuration guide](harbor/README.md)
+The launcher prints the run directory under `logs/usersense/`. Under `jobs/<job>/<trial>/`, check `verifier/reward.json` for `completed: 1`, `verifier/report.json` for scores, and `agent/` for the event journal (`replay.sqlite`), editable notes (`memory.json`), and decision log (`trace.sqlite`). [Harbor configuration guide](harbor/README.md)
 
 ## Run a replay
 
@@ -75,7 +75,7 @@ run_persona() {
   uv run --locked --project eval/usersense usersense \
     --data "$DATA" --persona "$persona" --all-days --timeout 604800 "$@" \
     --agent .venv/bin/python eval/usersense/examples/coco_baseline.py \
-    --env-file .env --adaptation day1 --quiet-training
+    --env-file .env --adaptation day1
 }
 ```
 
@@ -95,7 +95,7 @@ run_persona 01-kyel > 01-kyel-results.json
 run_persona 02-qiao > 02-qiao-results.json
 ```
 
-Each report contains per-window decisions and aggregate scores. Coco tracks workflow from Day 1. With `--quiet-training`, it skips Day 1 support judgments, learns from that day’s labels, and makes scored support decisions on Days 2–5.
+Each report contains per-window decisions and aggregate scores. Coco tracks workflow from Day 1. It predicts throughout training and learns from feedback before making scored support decisions on Days 2–5.
 
 For a shorter Kyel run on the mount, replace `--all-days` with `--day day-1 --start-window 109 --train-windows 12 --test-windows 28` and choose a separate report filename. This learns from windows 109–120 and scores support on windows 121–148.
 

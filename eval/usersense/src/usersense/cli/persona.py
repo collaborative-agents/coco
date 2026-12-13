@@ -158,13 +158,14 @@ def run_persona(args, persona):
     replay_points = warmup + selected
     if not period:
         training = [point for point in replay_points if point[0]["day"] == training_day]
-    feedback = preference_feedback(training) if whole or period or warmup else None
+    release_feedback = bool(whole or period or warmup)
 
     def activities():
-        for i, (event, _) in enumerate(replay_points, 1):
+        for i, (event, reference) in enumerate(replay_points):
             yield with_media(event)
-            if feedback and i == len(training):
-                yield feedback
+            if release_feedback and i < len(training):
+                if feedback := preference_feedback(event, reference):
+                    yield feedback
 
     if args.preview:
         for event in activities():
@@ -193,7 +194,9 @@ def run_persona(args, persona):
         "training_day": days[0] if period else training_day,
         "task_match_method": "exact_then_semantic" if judge else "normalized_exact",
         "task_judge_model": args.task_judge_model,
-        "feedback_examples": len(feedback["payload"]["examples"]) if feedback else 0,
+        "feedback_examples": sum(ref is not None for _, ref in training)
+        if release_feedback
+        else 0,
         **proactive_support_metrics(windows),
     }
     if period:

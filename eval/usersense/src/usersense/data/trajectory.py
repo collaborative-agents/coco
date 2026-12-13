@@ -40,6 +40,16 @@ def support_window_points(raw, labels, persona, day):
     """Yield (public trigger, private reference) in recording order."""
     with labels.open() as stream:
         windows = [json.loads(line) for line in stream]
+    # Membership is verifier-only. Adjacent windows can describe different cards.
+    cards = {}
+    opportunities = labels.with_name("opportunities.jsonl")
+    if opportunities.is_file():
+        with opportunities.open() as stream:
+            for number, line in enumerate(stream, 1):
+                for window_id in json.loads(line)["windows"]:
+                    cards.setdefault(window_id, []).append(
+                        f"{persona}/{day}/card-{number}"
+                    )
     seen = set()
     for window in windows:
         window_id = window["window_id"]
@@ -95,6 +105,8 @@ def support_window_points(raw, labels, persona, day):
                 "worth_raising": verdict == "yes",
                 "candidate_tasks": tasks,
             }
+            if verdict == "yes" and window_id in cards:
+                reference["opportunity_ids"] = cards[window_id]
             if window.get("urgency") in ("now", "can_wait"):
                 reference["urgency"] = window["urgency"]
         yield trigger, reference

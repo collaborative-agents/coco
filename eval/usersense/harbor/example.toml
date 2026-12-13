@@ -6,9 +6,9 @@ start_window = 1
 train_windows = 2
 test_windows = 3
 # For a full day, replace the three window settings above with train_percent = 30.
-agent = "sqlite"       # sqlite, sqlite-freehand, coco, or openjev (see README)
+agent = "sqlite"
+max_queries_per_window = 2
 window_images = true
-max_queries_per_window = 2  # SQLite router; 0 disables SQL actions
 
 [inference]
 model = "hosted_vllm/nvidia/qwen/qwen3.6-35b-a3b"

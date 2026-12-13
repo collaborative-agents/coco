@@ -1,11 +1,13 @@
 """Exercise a materialized trial over HTTP and compare its grades to local replay."""
 
+import hashlib
 import json
 import runpy
 import subprocess
 import sys
 import tempfile
 import threading
+import tomllib
 import unittest
 from http.server import HTTPServer
 from pathlib import Path
@@ -74,6 +76,7 @@ class HarborReplayTest(unittest.TestCase):
                         [
                             "start",
                             "activity",
+                            "preference_feedback",
                             "activity",
                             "preference_feedback",
                             "activity",
@@ -136,6 +139,29 @@ class HarborReplayTest(unittest.TestCase):
             self.assertEqual([w["training"] for w in case["windows"]], [True, False])
             with self.assertRaisesRegex(ValueError, "new task directory"):
                 build(DATA, "demo", task)
+
+    def test_reuse_v1_cache_releases_feedback_per_prediction(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cached = Path(tmp) / "cached"
+            rebuilt = Path(tmp) / "rebuilt"
+            build(DATA, "demo", cached)
+            stream = Path("environment/replay/events.jsonl")
+            current = (cached / stream).read_bytes()
+            start, a, feedback_a, b, feedback_b, c = current.splitlines(keepends=True)
+            batch = json.loads(feedback_b)
+            batch["payload"]["examples"][:0] = json.loads(feedback_a)["payload"][
+                "examples"
+            ]
+            legacy = start + a + b + (json.dumps(batch) + "\n").encode() + c
+            (cached / stream).write_bytes(legacy)
+            manifest = cached / "task.toml"
+            old = tomllib.loads(manifest.read_text())["metadata"]["recording_sha256"]
+            digest = hashlib.sha256(
+                legacy + b"\0" + (cached / "tests/case.json").read_bytes()
+            )
+            manifest.write_text(manifest.read_text().replace(old, digest.hexdigest()))
+            build(DATA, "demo", rebuilt, reuse_task=cached)
+            self.assertEqual((rebuilt / stream).read_bytes(), current)
 
     def test_percentage_split_uses_whole_selected_day(self):
         with tempfile.TemporaryDirectory() as tmp:

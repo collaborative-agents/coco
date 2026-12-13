@@ -55,6 +55,51 @@ class SupportTest(unittest.TestCase):
         self.assertEqual(metrics["any_candidate_match_rate"], 0.5)
         self.assertIsNone(proactive_support_metrics([window(no, [])])["offer_f1"])
 
+    def test_one_offer_covers_only_its_labeled_span(self):
+        def row(i, wanted, offer=False, card=None, training=False, failed=False):
+            prediction = {
+                "trigger_id": f"p/day-1/w{i}",
+                "support": [{"tasks": ["Help"]}] if offer else [],
+            }
+            if failed:
+                prediction["output_failure"] = {"kind": "model_error"}
+            ref = {"worth_raising": wanted, "opportunity_ids": [card] if card else []}
+            return score_proactive_support(prediction, ref, training)
+
+        rows = [
+            row(1, False, True),
+            row(2, True, True, "a"),
+            row(3, True, card="a"),
+            row(4, True, card="a"),
+        ]
+        metrics = proactive_support_metrics(rows)
+        self.assertEqual(
+            [r["span_offer_outcome"] for r in rows], ["fp", "tp", "tp", "tp"]
+        )
+        self.assertEqual(metrics["offer_precision"], 3 / 4)
+        self.assertEqual(metrics["offer_recall"], 1)
+        self.assertEqual(metrics["offer_f1"], 6 / 7)
+        self.assertEqual(metrics["opportunity_f1"], 2 / 3)
+        self.assertEqual(metrics["false_alarm_rate"], 1 / 2)
+        self.assertEqual(metrics["strict_window_f1"], 2 / 5)
+
+        rows.extend(
+            [
+                row(5, True, True, "b", training=True),
+                row(6, True, card="b"),
+                row(7, False, failed=True),
+                row(8, True, card="a", failed=True),
+            ]
+        )
+        metrics = proactive_support_metrics(rows)
+        self.assertEqual(metrics["opportunity_count"], 2)
+        self.assertEqual(metrics["opportunity_hits"], 1)
+        self.assertEqual(metrics["fn"], 2)
+        self.assertEqual((metrics["wrong_yes"], metrics["all_yes"]), (1, 2))
+        self.assertIsNone(
+            proactive_support_metrics([row(1, False, failed=True)])["false_alarm_rate"]
+        )
+
     def test_episode_matching_and_boundaries(self):
         def row(day, tasks, offer=False, failed=False, training=False):
             ref = (
@@ -225,13 +270,22 @@ class SupportTest(unittest.TestCase):
         ]
         self.assertEqual(
             [e["kind"] for e in events],
-            ["activity", "activity", "preference_feedback", "activity"],
+            [
+                "activity",
+                "preference_feedback",
+                "activity",
+                "preference_feedback",
+                "activity",
+            ],
         )
-        feedback = events[2]
-        PreferenceFeedback.model_validate(feedback)
-        self.assertEqual(
-            [e["worth_raising"] for e in feedback["payload"]["examples"]], [True, False]
-        )
+        for activity, feedback, wanted in [
+            (events[0], events[1], True),
+            (events[2], events[3], False),
+        ]:
+            PreferenceFeedback.model_validate(feedback)
+            [label] = feedback["payload"]["examples"]
+            self.assertEqual(label["trigger_ids"], [activity["id"]])
+            self.assertEqual(label["worth_raising"], wanted)
         self.assertNotIn("Complete the backup section", json.dumps(events))
         # This adapter can only produce the right decision if it receives the training
         # labels and retains state. It reads its inputs from stdin.
@@ -246,7 +300,7 @@ for line in sys.stdin:
     elif e["kind"] == "preference_feedback":
         examples = e["payload"]["examples"]
         assert all(set(x["trigger_ids"]) <= seen for x in examples)
-        example_task = next(x["candidate_tasks"][0] for x in examples if x["worth_raising"])
+        example_task = next((x["candidate_tasks"][0] for x in examples if x["worth_raising"]), example_task)
         continue
     elif e["kind"] == "activity":
         seen.add(e["id"])
