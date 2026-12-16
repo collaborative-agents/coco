@@ -1,5 +1,5 @@
 schema_version = "1.4"
-artifacts = [{ source = "/trial/predictions.jsonl", service = "replay", destination = "trial/predictions.jsonl" }]
+artifacts = [{ source = "/trial/decisions.jsonl", service = "replay", destination = "trial/decisions.jsonl" }]
 
 [task]
 name = "usersense/PERSONA-CASE_ID"

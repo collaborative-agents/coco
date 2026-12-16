@@ -8,7 +8,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from usersense.data.trajectory import support_window_points
+from usersense.data.opportunities import load_windows
+from usersense.data.trajectory import prepare, support_window_points
 from usersense.models.events import Activity
 from usersense.models.replies import AdapterError
 from usersense.replay import replay
@@ -16,11 +17,10 @@ from usersense.replay import replay
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 DATA = Path(__file__).parent / "fixtures"
 RAW = DATA / "demo/simulation/day-1/session/raw"
-LABELS = DATA / "demo/label/day-1/labels/need_support_steps.jsonl"
 
 
 class ReplayTest(unittest.TestCase):
-    def test_each_window_gets_its_own_trigger_and_reference(self):
+    def test_each_window_gets_a_public_trigger_without_labels(self):
         rows = [
             ("later", 2_000_000_000, 2_000_000_001, "yes"),
             ("empty", 2_000_000_000, 2_000_000_000, "yes"),
@@ -44,8 +44,9 @@ class ReplayTest(unittest.TestCase):
                     for ident, start, end, label in rows
                 )
             )
-            points = list(support_window_points(RAW, path, "demo", "day-1"))
-        events, refs = zip(*points, strict=True)
+            events = list(
+                support_window_points(RAW, load_windows(path).values(), "demo", "day-1")
+            )
         self.assertEqual(
             [event["id"].split("/")[-1] for event in events],
             ["unknown", "empty", "quiet", "later"],
@@ -54,9 +55,6 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(
             [event["payload"]["activity"]["app"] for event in events],
             [None, "Editor", "Editor", "Calls"],
-        )
-        self.assertEqual(
-            [ref and ref["worth_raising"] for ref in refs], [None, True, False, True]
         )
         for event in events:
             Activity.model_validate(event)
@@ -87,9 +85,7 @@ class ReplayTest(unittest.TestCase):
         self.assertNotIn("recall", report)
 
     def test_workflow_goal_required_only_when_introducing_id(self):
-        points = [
-            event for event, _ in support_window_points(RAW, LABELS, "demo", "day-1")
-        ]
+        case, points = prepare(DATA / "demo", "day-1")
         adapter = """
 import json, sys
 for line in sys.stdin:
@@ -114,11 +110,12 @@ for line in sys.stdin:
                     None,
                     ["foreground"],
                     10,
+                    case=case,
                 )
             )
 
         predictions, _ = run(points)
-        self.assertEqual(predictions[-1]["workflow"], {"id": "w"})
+        self.assertEqual(predictions[-1]["prediction"]["workflow"], {"id": "w"})
         with self.assertRaisesRegex(AdapterError, "new workflow ID requires a goal"):
             run(points[1:])
 
@@ -142,12 +139,12 @@ for line in sys.stdin:
             )
             result = json.loads(output)
             self.assertEqual(
-                result["scores"],
-                {"support_decision_correct": None},
+                result["proactive_support"]["counts"],
+                {"silent": 1},
             )
 
     def test_adapter_failures_are_incomplete(self):
-        activity, _ = next(support_window_points(RAW, LABELS, "demo", "day-1"))
+        case, activities = prepare(DATA / "demo", "day-1", count=1)
         for script, timeout, code in [
             ('print("not json")', 10, "invalid_output"),
             ('print(\'{"type":"ready","in_reply_to":"other"}\')', 10, "invalid_output"),
@@ -158,10 +155,11 @@ for line in sys.stdin:
                 asyncio.run(
                     replay(
                         [sys.executable, "-c", script],
-                        [activity],
+                        activities,
                         None,
                         ["foreground"],
                         timeout,
+                        case=case,
                     )
                 )
             self.assertEqual(raised.exception.code, code)

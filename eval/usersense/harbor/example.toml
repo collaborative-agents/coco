@@ -1,23 +1,17 @@
-# Recording paths are relative to the Coco repository root.
+# Paths are relative to the Coco repository root.
 data = "eval/usersense/examples/data"
 persona = "01-kyel-snippet"
 day = "day-1"
-start_window = 1
-train_windows = 2
-test_windows = 3
-# For a full day, replace the three window settings above with train_percent = 30.
-agent = "sqlite"       # sqlite, sqlite-freehand, coco, or openjev (see README)
+# Omit day for all days. Optionally set start_window and count for a slice.
+agent = "sqlite"
+policy = "baseline"  # baseline, selective, evidence
 window_images = true
-max_queries_per_window = 2  # SQLite router; 0 disables SQL actions
+max_queries_per_window = 2
 
 [inference]
-model = "hosted_vllm/nvidia/qwen/qwen3.6-35b-a3b"
+model = "openai/openai/gpt-6-luna"
 endpoint = "https://inference-api.nvidia.com/v1"
 api_key_env = "NV_INFERENCE_API_KEY"
 
-# Optional text-only judge for semantic task matching alongside exact match.
-[task_judge]
-provider = "openjev"
-model = "openjev-4b"
-endpoint = "https://inference-api.nvidia.com/openjev/v1/systemone"
-api_key_env = "NV_INFERENCE_API_KEY"
+# The judge defaults to inference. Override it with a separate [task_judge]
+# table containing model, endpoint and optionally api_key_env.

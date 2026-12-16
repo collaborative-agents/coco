@@ -5,6 +5,8 @@ services:
         condition: service_healthy
   replay:
     build: ./replay
+    environment:
+      USERSENSE_TASK_JUDGE_API_KEY: "${USERSENSE_TASK_JUDGE_API_KEY:-}"
     expose: ["8000"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)"]

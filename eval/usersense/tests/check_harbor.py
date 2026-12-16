@@ -40,7 +40,9 @@ class HarborReplayTest(unittest.TestCase):
                     text=True,
                 ) as adapter,
             ):
-                server.session = service["Session"](map(json.loads, stream), journal)
+                server.session = service["Session"](
+                    map(json.loads, stream), json.loads(case.read_text()), journal
+                )
                 thread = threading.Thread(target=server.serve_forever, daemon=True)
                 thread.start()
 
@@ -75,7 +77,6 @@ class HarborReplayTest(unittest.TestCase):
                             "start",
                             "activity",
                             "activity",
-                            "preference_feedback",
                             "activity",
                         ],
                     )
@@ -104,8 +105,8 @@ class HarborReplayTest(unittest.TestCase):
             self.assertEqual(report, json.loads(local))
             rewards = json.loads((output / "reward.json").read_text())
             self.assertEqual(rewards["workflow_identity"], 1)
-            self.assertEqual(rewards["offer_f1"], 0)
-            self.assertEqual(rewards["episode_f1"], 0)
+            self.assertEqual(rewards["reward"], 0)
+            self.assertEqual(rewards["coverage"], 0)
             self.assertEqual(rewards["completed"], 1)
             rows = transcript.read_text().splitlines()
             for invalid in (rows[:-1], rows[::-1], ["{"]):
@@ -118,38 +119,48 @@ class HarborReplayTest(unittest.TestCase):
     def test_chronological_slice(self):
         with tempfile.TemporaryDirectory() as tmp:
             task = Path(tmp) / "slice"
-            build(DATA, "demo", task, "day-1", (1, 1, 1))
+            build(DATA, "demo", task, "day-1", start_window=2, count=1)
             events = list(
                 map(
                     json.loads,
                     (task / "environment/replay/events.jsonl").read_text().splitlines(),
                 )
             )
-            self.assertEqual(
-                [e.get("kind", e["type"]) for e in events],
-                ["start", "activity", "preference_feedback", "activity"],
-            )
-            self.assertEqual(
-                [e["id"] for e in events[2]["payload"]["examples"]], [events[1]["id"]]
-            )
+            self.assertEqual([e["id"] for e in events], ["start-1", "demo/day-1/call"])
+            self.assertEqual(events[0]["version"], 2)
+            self.assertNotIn("candidate", json.dumps(events))
             case = json.loads((task / "tests/case.json").read_text())
-            self.assertEqual([w["training"] for w in case["windows"]], [True, False])
+            self.assertEqual(case["days"]["day-1"]["cards"], [])
             with self.assertRaisesRegex(ValueError, "new task directory"):
                 build(DATA, "demo", task)
 
-    def test_percentage_split_uses_whole_selected_day(self):
+    def test_reuse_validates_recording(self):
         with tempfile.TemporaryDirectory() as tmp:
-            task = Path(tmp) / "slice"
+            task = Path(tmp) / "source"
             build(
                 ROOT / "examples/data",
                 "01-kyel-snippet",
                 task,
                 "day-1",
-                train_percent=30,
+                window_images=True,
             )
-            case = json.loads((task / "tests/case.json").read_text())
-            self.assertEqual(list(case["days"]), ["day-1"])
-            self.assertEqual(case["feedback_examples"], 1)
-            self.assertEqual(
-                [w["training"] for w in case["windows"]], [True] + [False] * 4
+            events = task / "environment/replay/events.jsonl"
+            self.assertIn("jpeg_base64", events.read_text())
+            build(
+                ROOT / "examples/data",
+                "01-kyel-snippet",
+                Path(tmp) / "copy",
+                "day-1",
+                window_images=True,
+                reuse_task=task,
             )
+            events.write_text(events.read_text() + "\n")
+            with self.assertRaisesRegex(ValueError, "digest"):
+                build(
+                    ROOT / "examples/data",
+                    "01-kyel-snippet",
+                    Path(tmp) / "bad",
+                    "day-1",
+                    window_images=True,
+                    reuse_task=task,
+                )

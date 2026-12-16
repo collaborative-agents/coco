@@ -1,0 +1,16 @@
+{
+  "schema_version": "usersense-2.0-draft",
+  "episode_id": "launch-day-1",
+  "duration_ms": 3600000,
+  "participants": [{"id":"u1","role":"release owner"},{"id":"u2","role":"designer"}],
+  "agents": [{"id":"a1","serves":["u1","u2"]}],
+  "channels": [
+    {"id":"launch","audience":["u1","u2"],"agent_ids":["a1"]},
+    {"id":"owner-dm","audience":["u1"],"agent_ids":["a1"]}
+  ],
+  "modalities": ["message","document_edit"],
+  "schedule": "after each visible event",
+  "label_source": "participant_review",
+  "review_scope": "All proposed cards reviewed. Other possible needs were not exhaustively annotated.",
+  "recording_status": "complete"
+}

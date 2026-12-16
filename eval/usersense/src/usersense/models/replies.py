@@ -41,7 +41,8 @@ class Prediction(MessageModel):
     trigger_id: Text
     # Omission continues the previous assignment. Explicit null clears it.
     workflow: Workflow | None | MISSING = MISSING
-    support: list[SupportOffer]
+    summary: Text | MISSING = MISSING
+    support: Annotated[list[SupportOffer], Field(max_length=1)]
     output_failure: OutputFailure | MISSING = MISSING
 
     def register_workflow(self, known: set[str]) -> None:

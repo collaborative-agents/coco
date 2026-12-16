@@ -60,128 +60,54 @@ class CocoBaselineTest(unittest.TestCase):
         )
         log = stderr.getvalue()
         self.assertIn("Window 1 complete | demo/day-1/w1", log)
-        self.assertIn("Received 1 preference examples", log)
+        agent.return_value.learn_preferences.assert_called_once_with(messages[2])
         self.assertIn("Processing demo/day-2/w2", log)
         self.assertIn("Window 2 complete | demo/day-2/w2", log)
         self.assertIn("Answered recall after 2 windows", log)
 
     @patch.dict(os.environ, {"OBSERVER_MODEL": "test"})
-    def test_support_labels_and_workflow_resumption(self):
-        role_replies = {
-            "self_evolving_memory.generate": {"need_support": "no"},
-            "self_evolving_memory.reflect": {"reflection": "Help before calls."},
-            "self_evolving_memory.curate": {
-                "ops": [
-                    {
-                        "op": "add",
-                        "section": "when_to_support",
-                        "content": "Offer help before calls.",
-                    }
-                ]
+    def test_offer_feedback_and_workflow_resumption(self):
+        agent = CocoBaseline()
+        guide = {"id": "w1", "goal": "Prepare guide"}
+        replies = [
+            {"current_task": "Prepare guide", "workflow": guide},
+            {"should_intervene": True, "urgency": "now"},
+            {
+                "current_task": "Join call",
+                "workflow": {"id": "w2", "goal": "Team call"},
             },
-            "self_evolving_memory.infer": {
-                "insights": [
-                    {
-                        "section": "when_to_support",
-                        "content": "Offer help before calls.",
-                        "example_bullet_ids": ["m-001"],
-                    }
-                ]
-            },
-        }
-
-        def role_reply(messages, *, operation, **kwargs):
-            return json.dumps(role_replies[operation])
-
-        for adaptation in ("day1", "none"):
-            with self.subTest(adaptation=adaptation):
-                agent = CocoBaseline(adaptation)
-                # Day one, another workflow, then a return to the original workflow.
-                replies = [
-                    {
-                        "current_task": "Prepare the guide",
-                        "workflow": {"id": "w1", "goal": "Prepare guide"},
-                    },
-                    {"should_intervene": False},
-                    {
-                        "current_task": "Join a call",
-                        "workflow": {"id": "w2", "goal": "Team call"},
-                    },
-                    {"should_intervene": True, "urgency": "now"},
-                    {"current_task": "Edit the guide", "workflow": {"id": "w1"}},
-                    {"should_intervene": True, "urgency": "can_wait"},
-                ]
-                with (
-                    patch(
-                        "personalization.memory.roles._complete_role",
-                        side_effect=role_reply,
-                    ) as roles,
-                    patch(
-                        "sensing.segment_processor._observe",
-                        side_effect=[(json.dumps(r), None) for r in replies],
-                    ) as observe,
-                    patch(
-                        "proactive_tutor.agents.tutor.TutorAgent.tutor_with_metrics",
-                        return_value=(
-                            "<kind>content</kind><title>Complete the notes</title><body>Backup details</body>",
-                            None,
-                        ),
-                    ) as tutor,
-                ):
-                    self.assertEqual(agent.predict(event("one"))["support"], [])
-                    agent.learn_preferences(
-                        {
-                            "payload": {
-                                "examples": [
-                                    {
-                                        "id": "one",
-                                        "trigger_ids": ["one"],
-                                        "worth_raising": True,
-                                        "candidate_tasks": ["Day-one annotated task"],
-                                        "urgency": "can_wait",
-                                    }
-                                ]
-                            }
-                        }
-                    )
-                    fit_calls = roles.call_count
-                    self.assertEqual(fit_calls, 4 if adaptation == "day1" else 0)
-                    if fit_calls:
-                        gen_input = roles.call_args_list[0].args[0][1]["content"][0][
-                            "text"
-                        ]
-                        self.assertIn("Recording guide", gen_input)
-                        self.assertNotIn("Day-one annotated task", gen_input)
-                        reflect_input = roles.call_args_list[1].args[0][1]["content"]
-                        self.assertIn("Day-one annotated task", reflect_input)
-                        self.assertIn("can_wait", reflect_input)
-                    call = agent.predict(event("two", "day-2"))
-                    guide = agent.predict(event("three", "day-2"))
-                self.assertEqual(roles.call_count, fit_calls)
-                self.assertEqual(call["workflow"]["id"], "w2")
-                self.assertEqual(call["support"][0]["urgency"], "now")
-                self.assertEqual(
-                    guide["workflow"], {"id": "w1", "goal": "Prepare guide"}
-                )
-                self.assertEqual(
-                    guide["support"],
-                    [{"tasks": ["Complete the notes"], "urgency": "can_wait"}],
-                )
-                # Both support calls can learn from feedback. The workflow observer
-                # sees its own catalog independently of the adaptation setting.
-                for model_call in (
-                    observe.call_args_list[-1],
-                    tutor.call_args_list[-1],
-                ):
-                    self.assertEqual(
-                        "Offer help before calls." in model_call.args[0],
-                        adaptation == "day1",
-                    )
-                    self.assertNotIn("Day-one annotated task", model_call.args[0])
-                self.assertNotIn(
-                    "Offer help before calls.", observe.call_args_list[-2].args[0]
-                )
-                self.assertIn("Prepare guide", observe.call_args_list[-2].args[0])
+            {"should_intervene": False},
+            {"current_task": "Edit guide", "workflow": {"id": "w1"}},
+            {"should_intervene": True, "urgency": "can_wait"},
+        ]
+        with (
+            patch(
+                "sensing.segment_processor._observe",
+                side_effect=[(json.dumps(r), None) for r in replies],
+            ) as observe,
+            patch(
+                "proactive_tutor.agents.tutor.TutorAgent.tutor_with_metrics",
+                return_value=(
+                    "<kind>content</kind><title>Complete the notes</title><body>Backup details</body>",
+                    None,
+                ),
+            ) as tutor,
+        ):
+            first = agent.predict(event("one"))
+            self.assertEqual(
+                first["support"], [{"tasks": ["Complete the notes"], "urgency": "now"}]
+            )
+            agent.learn_preferences(
+                {"payload": {"examples": [{"id": "one", "feedback": "Reject"}]}}
+            )
+            self.assertEqual(agent.predict(event("two"))["support"], [])
+            last = agent.predict(event("three", "day-2"))
+            self.assertEqual(last["workflow"], guide)
+            self.assertEqual(last["support"][0]["urgency"], "can_wait")
+            for prompt in (observe.call_args.args[0], tutor.call_args.args[0]):
+                self.assertIn("Complete the notes", prompt)
+                self.assertIn("Reject", prompt)
+            self.assertIn("Prepare guide", observe.call_args_list[-2].args[0])
 
     @patch.dict(os.environ, {"OBSERVER_MODEL": "test"})
     def test_missing_workflow_carries_assignment_until_explicit_null(self):
@@ -259,53 +185,6 @@ class CocoBaselineTest(unittest.TestCase):
             ):
                 agent.predict(event("w_0121"))
             self.assertEqual(observe.call_count, 4)
-
-    @patch.dict(os.environ, {"OBSERVER_MODEL": "test"})
-    def test_quiet_training_runs_observer_and_resumes_judging_at_feedback(self):
-        for adaptation in ("day1", "none"):
-            with self.subTest(adaptation=adaptation):
-                agent = CocoBaseline(adaptation, quiet_training=True)
-                replies = [
-                    ('{"workflow":{"id":"w","goal":"Prepare guide"}}', None),
-                    ('{"workflow":{"id":"w"}}', None),
-                    ('{"should_intervene":false}', None),
-                ]
-                with (
-                    patch(
-                        "sensing.segment_processor._observe", side_effect=replies
-                    ) as observe,
-                    patch("personalization.memory.SelfEvolvingLearner.learn") as learn,
-                ):
-                    learn.return_value.bullets = {}
-                    pred = agent.predict(event("one"))
-                    self.assertEqual(observe.call_count, 1)
-                    self.assertEqual(pred["workflow"]["id"], "w")
-                    self.assertEqual(pred["support"], [])
-                    agent.learn_preferences(
-                        {
-                            "payload": {
-                                "examples": [
-                                    {
-                                        "id": "one",
-                                        "trigger_ids": ["one"],
-                                        "worth_raising": True,
-                                        "candidate_tasks": ["Write notes"],
-                                    }
-                                ]
-                            }
-                        }
-                    )
-                    if adaptation == "day1":
-                        (moment,) = learn.call_args.args[0]
-                        self.assertEqual(moment.target_suggestion, "Write notes")
-                        self.assertIn("Prepare guide", moment.observer_output)
-                    else:
-                        learn.assert_not_called()
-                    agent.predict(event("two"))
-                    self.assertEqual(observe.call_count, 3)
-                    self.assertIn(
-                        "should_intervene", observe.call_args.kwargs["system_prompt"]
-                    )
 
     @patch.dict(os.environ, {"OBSERVER_MODEL": "test"})
     def test_invalid_offer_fails_instead_of_defaulting_to_now(self):

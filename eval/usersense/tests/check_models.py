@@ -27,16 +27,16 @@ class ModelTest(unittest.TestCase):
     def test_preference_fields_remain_strict(self):
         example = {
             "id": "x",
-            "day": "d",
-            "at_ms": 0,
             "trigger_ids": ["w"],
-            "worth_raising": False,
+            "feedback": "Reject",
         }
         self.assertEqual(
             PreferenceExample.model_validate(example).model_dump(), example
         )
         for invalid in (
-            {"worth_raising": 0},
+            {"worth_raising": True},
+            {"feedback": "yes"},
+            {"candidate_tasks": ["private"]},
             {"urgency": None},
             {"trigger_ids": ["w", "w"]},
             {"extra": 1},

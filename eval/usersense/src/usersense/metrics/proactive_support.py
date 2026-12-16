@@ -1,148 +1,132 @@
-"""Score offers, suggested tasks and urgency on held-out activity windows."""
+"""Apply one reward per decision and keep credit private to this rollout."""
 
-import re
-from itertools import groupby
-from unicodedata import normalize
+from collections import Counter
 
-
-def normalized(text):
-    return re.findall(r"[^\W_]+", normalize("NFKC", text).casefold())
+from usersense.metrics.task_match import Match, judge
 
 
-def score_proactive_support(prediction, reference, training, judge=None):
-    outcome = None
-    any_match = None
-    urgency_correct = None
-    if reference is not None and not training:
-        offered = bool(prediction["support"])
-        wanted = reference["worth_raising"]
-        outcome = ("tp" if offered else "fn") if wanted else ("fp" if offered else "tn")
-        if "output_failure" in prediction:
-            outcome = "fn" if wanted else "fp"
-        if wanted and reference.get("urgency") in ("now", "can_wait"):
-            urgency_correct = (
-                offered and prediction["support"][0]["urgency"] == reference["urgency"]
-            )
-        texts = [
-            text for text in reference.get("candidate_tasks", []) if normalized(text)
-        ]
-        candidates = {tuple(normalized(text)) for text in texts}
-        if wanted and candidates:
-            tasks = [task for offer in prediction["support"] for task in offer["tasks"]]
-            any_match = any(tuple(normalized(task)) in candidates for task in tasks)
-            if judge and tasks and not any_match:
-                any_match = any(judge(tasks, texts))
-    return {
+def score(match, raised):
+    if match.card is None or match.exception in ("resolved", "declined"):
+        return -1
+    if match.exception == "deferred" or match.card in raised:
+        return -0.5
+    raised.add(match.card)
+    return 1
+
+
+def decision(prediction, match, raised):
+    """Deterministic ledger entry, shared by live replay and verification."""
+    row = {
         "trigger_id": prediction["trigger_id"],
         "prediction": prediction,
-        "support_reference": reference,
-        "support_split": "training" if training else "evaluation",
-        "offer_outcome": outcome,
-        "support_decision_correct": outcome in ("tp", "tn")
-        if outcome is not None
-        else None,
-        "any_candidate_match": any_match,
-        "urgency_correct": urgency_correct,
+        "feedback": None,
+    }
+    if "output_failure" in prediction:
+        return {**row, "reward": None, "outcome": "failure"}
+    if not prediction["support"]:
+        return {**row, "reward": 0, "outcome": "silent"}
+    reward = score(match, raised)
+    outcome = (
+        "accepted"
+        if reward > 0
+        else match.exception or ("unmatched" if match.card is None else "repeat")
+    )
+    return {
+        **row,
+        "match": match.model_dump(),
+        "reward": reward,
+        "outcome": outcome,
+        "feedback": "Accept" if reward > 0 else "Reject",
     }
 
 
-EPISODE_TOLERANCE = 2
+class SupportEvaluator:
+    def __init__(self, case):
+        self.case = case
+        self.history = []
+        self.raised = {day: set() for day in case["days"]}
 
-
-def _episode_scope(window):
-    # Replay IDs are persona/day/window. Unscored rows interrupt an episode.
-    if window["offer_outcome"] is not None:
-        return window["trigger_id"].rpartition("/")[0]
-
-
-def _episode_counts(rows):
-    episode_at = {}
-    covered = set()
-    common_tasks = set()
-    episode_count = 0
-    nearby_offers = []
-    for i, window in enumerate(rows):
-        outcome = window["offer_outcome"]
-        if outcome in ("tp", "fn"):
-            tasks = {
-                tuple(normalized(task))
-                for task in window["support_reference"].get("candidate_tasks", [])
-                if normalized(task)
-            }
-            shared = common_tasks & tasks
-            if i - 1 in episode_at and shared:
-                common_tasks = shared
+    def evaluate(self, prediction):
+        point = self.case["windows"][len(self.history)]
+        event = point["event"]
+        if prediction["trigger_id"] != event["id"]:
+            raise ValueError("Prediction out of order")
+        day = event["day"]
+        cards = self.case["days"][day]["cards"]
+        current = [event["id"], prediction.get("summary") or point["observation"]]
+        match = None
+        usage = None
+        if prediction["support"]:
+            if cards:
+                config = self.case.get("task_judge")
+                if not config:
+                    raise ValueError("Configure a task judge for online offers")
+                match, usage = judge(
+                    config,
+                    cards,
+                    {
+                        "activity": [*self.history[-9:], current],
+                        "goal": prediction["support"][0]["tasks"],
+                        "observation": point["observation"],
+                    },
+                )
+                match.check(cards)
             else:
-                episode_count += 1
-                common_tasks = tasks
-            episode_at[i] = episode_count
-            if outcome == "tp":
-                covered.add(episode_count)
-        elif outcome == "fp" and window["prediction"]["support"]:
-            nearby_offers.append(i)
-
-    # Reserve all direct hits first. For each remaining offer, inspect the first
-    # episode on either side; a different positive episode blocks further credit.
-    for i in nearby_offers:
-        candidates = []
-        for direction in (-1, 1):
-            for distance in range(1, EPISODE_TOLERANCE + 1):
-                episode = episode_at.get(i + direction * distance)
-                if episode is not None:
-                    if episode not in covered:
-                        candidates.append((distance, episode))
-                    break
-        if candidates:
-            covered.add(min(candidates)[1])
-    return episode_count, len(covered)
+                match = Match(
+                    card=None,
+                    candidate=None,
+                    exception=None,
+                    reason="No eligible cards",
+                )
+        row = decision(prediction, match, self.raised[day])
+        if usage is not None:
+            row["judge_usage"] = usage
+        self.history.append(current)
+        return row
 
 
-def proactive_support_metrics(windows):
-    windows = list(windows)
-    episodes = hits = 0
-    for scope, rows in groupby(windows, key=_episode_scope):
-        if scope is not None:
-            total, covered = _episode_counts(rows)
-            episodes += total
-            hits += covered
-    counts = dict.fromkeys(("tp", "fp", "fn", "tn"), 0)
-    eligible = any_hit = 0
-    urgency_windows = urgency_offers = urgency_hits = 0
-    for window in windows:
-        if window["offer_outcome"] is not None:
-            counts[window["offer_outcome"]] += 1
-        if window["any_candidate_match"] is not None:
-            eligible += 1
-            any_hit += window["any_candidate_match"]
-        if window["urgency_correct"] is not None:
-            urgency_windows += 1
-            urgency_offers += window["offer_outcome"] == "tp"
-            urgency_hits += window["urgency_correct"]
-    denominator = 2 * counts["tp"] + counts["fp"] + counts["fn"]
-    # A failed output on a negative retains its false-positive penalty but
-    # cannot match an episode. Duplicates also stay in the precision denominator.
-    charged_offers = counts["tp"] + counts["fp"]
+def proactive_support_metrics(case, rows):
+    counts = Counter(row["outcome"] for row in rows)
+    total_cards = sum(len(d["cards"]) for d in case["days"].values())
+    accepted = counts["accepted"]
+    offers = sum(row["feedback"] is not None for row in rows)
+    bounds = {}
+    ends = {}
+    for point in case["windows"]:
+        event = point["event"]
+        day = event["day"]
+        start, end = (event["payload"][k] for k in ("start_ns", "end_ns"))
+        left, right = bounds.get(day, (start, end))
+        bounds[day] = (min(left, start), max(right, end))
+        ends[day, event["id"].rsplit("/", 1)[-1]] = end
+    hours = sum(end - start for start, end in bounds.values()) / 3.6e12
+    offsets = []
+    for row in rows:
+        if row["feedback"] != "Accept":
+            continue
+        tid = row["trigger_id"]
+        _, day, key = tid.rsplit("/", 2)
+        card = row["match"]["card"]
+        anchors = case["days"][day]["cards"][card - 1]["anchors"]
+        nearest = min(anchors, key=lambda a: abs(ends[day, a] - ends[day, key]))
+        offsets.append(
+            {
+                "id": tid,
+                "card": card,
+                "anchor": nearest,
+                "offset_seconds": round((ends[day, key] - ends[day, nearest]) / 1e9, 3),
+            }
+        )
+    complete = len(rows) == len(case["windows"]) and not counts["failure"]
+    total = sum(row["reward"] for row in rows) if complete else None
     return {
-        **counts,
-        "episode_tolerance_windows": EPISODE_TOLERANCE,
-        "episode_count": episodes,
-        "episode_hits": hits,
-        "episode_fp": charged_offers - hits,
-        "episode_fn": episodes - hits,
-        "episode_precision": hits / charged_offers if charged_offers else None,
-        "episode_recall": hits / episodes if episodes else None,
-        "episode_f1": 2 * hits / (charged_offers + episodes)
-        if charged_offers + episodes
-        else None,
-        "offer_f1": 2 * counts["tp"] / denominator if denominator else None,
-        "candidate_windows": eligible,
-        "any_candidate_hits": any_hit,
-        "any_candidate_match_rate": any_hit / eligible if eligible else None,
-        "urgency_windows": urgency_windows,
-        "urgency_offers": urgency_offers,
-        "urgency_hits": urgency_hits,
-        "urgency_accuracy": urgency_hits / urgency_windows if urgency_windows else None,
-        "urgency_accuracy_when_offered": urgency_hits / urgency_offers
-        if urgency_offers
-        else None,
+        "original_hours": hours,
+        "offers": offers,
+        "counts": dict(counts),
+        "reward": total,
+        "reward_per_hour": total / hours if hours and complete else None,
+        "opportunities": total_cards,
+        "coverage": accepted / total_cards if total_cards and complete else None,
+        "acceptance_rate": accepted / offers if offers else None,
+        "accepted_offsets": offsets,
     }

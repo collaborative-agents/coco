@@ -1,104 +1,50 @@
 # UserSense
 
-UserSense replays one person’s recorded computer activity across hours or days. Every agent sees the same events in chronological order and can build its own memory as it goes. Researchers can use one recording to study different questions about what an agent learns and when it should act.
+UserSense replays one person’s recorded activity in chronological order. One agent session spans all selected windows and days. The CLI and Harbor share the [replay loop](src/usersense/replay.py), [reward rules](src/usersense/metrics/proactive_support.py) and [report verifier](src/usersense/metrics/report.py).
 
-## What can you study?
+Local specifications, rubrics and experiment reports live under `logs/usersense/docs/` at the repository root. Team recordings are a proposed extension.
 
-| Use case | How it uses the replay |
-| --- | --- |
-| Proactive support | At each activity window, the agent can suggest a task or stay quiet. In a full replay, it receives the first day’s support labels to learn the user’s preferences. Later labeled windows are scored for offer F1, candidate-task match and urgency accuracy. |
-| User modeling | The agent can track which workflow the user is pursuing, including when they return to earlier work. The CLI and Harbor score workflow identity across all days with reference data. The Python replay API also accepts a final question, such as “Which draft did I return to, and what did I still need to add?”, and returns the agent’s answer from the same session. Question grading is outside the current CLI and Harbor reports. |
-| Timed task execution **(WIP)** | The agent receives a task at a particular point in the recording. |
+## Run the bundled example
 
-## Launch a Harbor run
-
-Configure your Harbor run in TOML. Copy [harbor/example.toml](harbor/example.toml) to `eval/usersense/harbor/local/my-run.toml`. The example runs the SQLite router on five bundled Kyel windows with screenshots. Edit the recording, split, agent, and model settings in your copy. Supply the credential named by `api_key_env` in your shell or the repository’s `.env`.
-
-From the Coco repository root, with uv, ffmpeg, and Docker Compose available, launch your configuration:
-
-```sh
-./eval/usersense/harbor/run.py eval/usersense/harbor/local/my-run.toml
-```
-
-The launcher prints the run directory under `logs/usersense/`. Under `jobs/<job>/<trial>/`, check `verifier/reward.json` for `completed: 1`, `verifier/report.json` for scores, and `agent/trace.sqlite` for the SQLite router’s decisions. [Harbor configuration guide](harbor/README.md)
-
-## Run a replay
-
-Run the commands below from the repository root with Python 3.12+ and uv.
-
-### 1. Smoke-test the bundled recording
-
-The quiet agent replays the eight windows in `examples/data/01-kyel-snippet` locally. This test needs no bucket mount or model credentials.
+From the Coco repository root, use uv to run a quiet agent on [eight windows across two days](examples/data/01-kyel-snippet/README.md).
 
 ```sh
 uv run --locked --project eval/usersense usersense \
   --data eval/usersense/examples/data --persona 01-kyel-snippet --all-days \
-  --agent python3 eval/usersense/examples/quiet_agent.py > usersense-smoke.json
+  --agent eval/usersense/.venv/bin/python eval/usersense/examples/quiet_agent.py
 ```
 
-In `usersense-smoke.json`, expect eight entries in `windows` and a `proactive_support.feedback_examples` count of five for Day 1. The agent stays quiet on all three held-out Day 2 windows. It misses one positive and correctly stays quiet twice, so `proactive_support.offer_f1` is `0.0`. [Clips, accessibility data and timing](examples/data/01-kyel-snippet/README.md)
+Expect eight silent decisions and zero total reward. Replace `--agent` and everything after it with `--preview` to see the activity stream. Use `--screen` for the most recent frame or `--window-images` for frames from each window. Images require FFmpeg. Compressed foreground logs require zstd.
 
-To try Coco on the same snippet, configure the models and provider credentials in the repository’s `.env`, then run the following commands.
+For a model-backed run, follow the [Harbor instructions](harbor/README.md). The same configuration works locally with `--local`.
 
-```sh
-uv sync --locked
-uv run --locked --project eval/usersense usersense \
-  --data eval/usersense/examples/data --persona 01-kyel-snippet --all-days --timeout 3600 \
-  --agent .venv/bin/python eval/usersense/examples/coco_baseline.py \
-  --env-file .env --adaptation day1 > coco-smoke.json
-```
+## Choose a recording
 
-### 2. Mount the full recordings
+- Point `--data` at a directory containing persona folders with `simulation/` or `recording/` and `label/`. Use `--persona NAME` and `--day day-1` (the CLI default), or select `--all-days`.
+- Use `--start-window 109 --count 40` for a contiguous one-based slice, `--point 109` for a single window, or `--replay-fraction 0.1` for the first tenth of each day. A slice includes only opportunities anchored in that slice.
+- Use `--all-personas` for separate sessions across all recordings and a macro average of per-person reward rates. Compare policies on identical windows and catalogs.
 
-If the bucket is already mounted, set `DATA` to the existing mount and go to step 3.
+## Implement an adapter
 
-For a new mount, install the Hugging Face CLI, and run the following command.
+Pass the JSONL command last, after `--agent`. For offers on labeled recordings, supply `--task-judge-url` (the OpenAI-compatible base URL) and `--task-judge-model` before the command. Set `USERSENSE_TASK_JUDGE_API_KEY` if the judge requires credentials.
 
-```sh
-brew install hf hf-mount zstd
-hf auth login
-DATA="$HOME/usersense-data"
-mkdir -p "$DATA"
-HF_TOKEN="$(hf auth token)" hf-mount start --read-only bucket \
-  collaborative-agents/proactive-agent-data-engine-trajectories "$DATA"
-ls "$DATA"
-```
+1. Read a version 2 start event and reply with ready.
+2. Return one prediction per activity. Use an empty support list for silence or offer a concrete goal. Optionally track a workflow. Omission continues the workflow and explicit null clears it.
+3. Consume Accept or Reject after each offer without replying. The last offer also receives feedback. Silence has no response.
 
-### 3. Launch each persona
+See [events](src/usersense/models/events.py), [replies](src/usersense/models/replies.py) and the [SQLite example](examples/sqlite_observer.py). The Python replay API also supports a final question in the same session.
 
-With Coco configured as in step 1, define this function in the shell where you set `DATA`. It keeps one agent session across days. Progress goes to the terminal and the JSON report goes to stdout.
+## Read a result
 
-```sh
-run_persona() {
-  local persona="$1"
-  shift
-  uv run --locked --project eval/usersense usersense \
-    --data "$DATA" --persona "$persona" --all-days --timeout 604800 "$@" \
-    --agent .venv/bin/python eval/usersense/examples/coco_baseline.py \
-    --env-file .env --adaptation day1 --quiet-training
-}
-```
+Every window counts. The [judge](src/usersense/metrics/task_match.py) compares the proposed goal with the [private opportunities](src/usersense/data/opportunities.py) and assesses timing. Execution quality is outside the task.
 
-For a quick test, replay 1% of each day and aim for 25% positive support windows in the held-out excerpts.
+| Decision | Reward | Public response |
+| --- | ---: | --- |
+| Silence | 0 | None |
+| First eligible match | +1 | Accept |
+| Repeated or deferred offer | −0.5 | Reject |
+| Unmatched, resolved or declined offer | −1 | Reject |
 
-```sh
-run_persona 01-kyel --replay-fraction 0.01 --support-positive-fraction 0.25 > 01-kyel-quick.json
-run_persona 02-qiao --replay-fraction 0.01 --support-positive-fraction 0.25 > 02-qiao-quick.json
-```
+The report includes total reward, reward per original recorded hour, coverage, acceptance rate and accepted timing offsets. Workflow identity is scored separately where references exist. An incomplete replay or output failure has no official total.
 
-`--replay-fraction` selects one contiguous excerpt per day, rounding the window count up. Day 1 uses its earliest windows for adaptation. Later days also start at the beginning unless you set `--support-positive-fraction`. That flag picks the earliest excerpt closest to the requested share of windows labeled as needing support. Test labels stay private. Check `sampling.by_day` in the report for the actual counts and trigger IDs. Selecting by label changes the support prevalence, so use those scores for smoke testing.
-
-For the full recordings, omit both flags.
-
-```sh
-run_persona 01-kyel > 01-kyel-results.json
-run_persona 02-qiao > 02-qiao-results.json
-```
-
-Each report contains per-window decisions and aggregate scores. Coco tracks workflow from Day 1. With `--quiet-training`, it skips Day 1 support judgments, learns from that day’s labels, and makes scored support decisions on Days 2–5.
-
-For a shorter Kyel run on the mount, replace `--all-days` with `--day day-1 --start-window 109 --train-windows 12 --test-windows 28` and choose a separate report filename. This learns from windows 109–120 and scores support on windows 121–148.
-
-To evaluate another adapter, replace the command and arguments after `--agent`. Use `--preview` in place of `--agent …` to inspect the event stream.
-
-Harbor runs can report semantic candidate-task match alongside normalized exact match. Configure the optional judge in the run TOML. [Harbor task judge settings](harbor/README.md#optional-semantic-task-judge)
+Use `--trial-dir NEW_PATH` to retain the private case, decisions, report and reward. Add `--sqlite-context` for a journal of delivered events and agent replies. Keep trial files private. Local adapters run as trusted processes.

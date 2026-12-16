@@ -12,5 +12,5 @@ if __name__ == "__main__":
         data=reply,
         headers={"Content-Type": "application/json"},
     )
-    with urlopen(request, timeout=60) as response:
+    with urlopen(request, timeout=3600) as response:
         sys.stdout.buffer.write(response.read())

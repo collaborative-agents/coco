@@ -1,0 +1,37 @@
+{
+  "schema_version": "usersense-2.0-draft",
+  "episode_id": "notes-day-1",
+  "duration_ms": 900000,
+  "participants": [
+    {
+      "id": "u1"
+    }
+  ],
+  "agents": [
+    {
+      "id": "a1",
+      "serves": [
+        "u1"
+      ]
+    }
+  ],
+  "channels": [
+    {
+      "id": "personal",
+      "audience": [
+        "u1"
+      ],
+      "agent_ids": [
+        "a1"
+      ]
+    }
+  ],
+  "modalities": [
+    "calendar",
+    "note"
+  ],
+  "schedule": "after each visible event",
+  "label_source": "participant_review",
+  "review_scope": "All proposed cards reviewed. Other possible needs were not exhaustively annotated.",
+  "recording_status": "complete"
+}

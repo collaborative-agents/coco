@@ -9,7 +9,7 @@ from contextlib import closing, nullcontext
 from pathlib import Path
 
 from harbor.agents.base import BaseAgent
-from replay_store import ReplayStore
+from usersense.data.replay_store import ReplayStore
 
 
 class JsonlAgent(BaseAgent):
@@ -41,7 +41,11 @@ class JsonlAgent(BaseAgent):
         worker = await asyncio.create_subprocess_exec(
             *self.command,
             env={
-                **os.environ,
+                **{
+                    k: v
+                    for k, v in os.environ.items()
+                    if k != "USERSENSE_TASK_JUDGE_API_KEY"
+                },
                 **(
                     {"USERSENSE_TRIAL_DIR": str(self.logs_dir.resolve())}
                     if store

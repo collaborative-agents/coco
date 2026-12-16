@@ -4,7 +4,7 @@ from typing import Literal, Self
 
 from pydantic import model_validator
 
-from .base import MessageModel, NonnegativeInt, Text, VersionOne
+from .base import MessageModel, NonnegativeInt, Text
 
 
 class CaseResult(MessageModel):
@@ -20,7 +20,7 @@ class CaseResult(MessageModel):
         if self.status == "scored":
             keys = {
                 "workflow": {"correct_ms", "eligible_ms"},
-                "support": {"tp", "fp", "fn", "top_task_correct"},
+                "support": {"accepted", "rejected", "silent"},
                 "qa": {
                     "correct_fields",
                     "required_fields",
@@ -46,7 +46,7 @@ class ResultError(MessageModel):
 
 class Result(MessageModel):
     type: Literal["result"]
-    version: VersionOne
+    version: Literal[2]
     instance_id: Text
     scorer_revision: Text
     cases: list[CaseResult]

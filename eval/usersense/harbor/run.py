@@ -1,5 +1,5 @@
-#!/usr/bin/env -S uv run --locked python
-"""Export a configured UserSense day and launch an observer against it with Harbor."""
+#!/usr/bin/env -S uv run --locked --project eval/usersense python
+"""Run the same UserSense task locally or in Harbor."""
 
 import argparse
 import json
@@ -11,168 +11,141 @@ import tempfile
 import tomllib
 from pathlib import Path
 
+from build_task import build
 from dotenv import dotenv_values
+from usersense.cli.persona import run_trial
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
+AGENTS = ("sqlite", "sqlite-freehand", "coco", "quiet")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("config", nargs="?", type=Path, default=HERE / "example.toml")
     parser.add_argument(
-        "--window-images",
+        "--local",
         action="store_true",
-        default=None,
-        help="Include up to three screenshots from within each activity window",
+        help="Run the prepared task in a local JSONL process",
     )
-    parser.add_argument(
-        "--agent", choices=["coco", "sqlite", "sqlite-freehand", "openjev"]
-    )
-    parser.add_argument(
-        "--reuse-task", type=Path, help="Prepared Harbor task directory to reuse"
-    )
+    parser.add_argument("--window-images", action="store_true", default=None)
+    parser.add_argument("--reuse-task", type=Path)
+    parser.add_argument("--agent", choices=AGENTS)
+    parser.add_argument("--policy", choices=["baseline", "selective", "evidence"])
     args = parser.parse_args()
-    with args.config.open("rb") as stream:
-        config = tomllib.load(stream)
-    agent = args.agent or config.get("agent", "coco")
-    window_images = (
-        config.get("window_images", True)
-        if args.window_images is None
-        else args.window_images
-    )
-    if agent not in ("coco", "sqlite", "sqlite-freehand", "openjev"):
-        parser.error('agent must be "coco", "sqlite", "sqlite-freehand", or "openjev"')
-    if type(window_images) is not bool:
-        parser.error("window_images must be a TOML boolean")
-    max_queries = config.get("max_queries_per_window", 2)
-    if type(max_queries) is not int or max_queries < 0:
-        parser.error("max_queries_per_window must be a nonnegative TOML integer")
-    counts = ("start_window", "train_windows", "test_windows")
-    if "train_percent" in config and not any(k in config for k in counts):
-        selection = ["--train-percent", str(config["train_percent"])]
-    elif "train_percent" not in config and all(k in config for k in counts):
-        selection = []
-        for key in counts:
-            selection.extend(["--" + key.replace("_", "-"), str(config[key])])
-    elif not any(k in config for k in (*counts, "train_percent", "day")):
-        selection = []
-    else:
+    config = tomllib.loads(args.config.read_text())
+    if set(config) & {"train_windows", "test_windows", "train_percent"}:
         parser.error(
-            "Set either train_percent or all of start_window, train_windows and test_windows"
+            "Every decision is scored. Select a day or use start_window and count."
         )
-    # Accept run files created before the shared settings were named [inference].
-    inference = config.get("inference", config.get("coco"))
-    if not isinstance(inference, dict):
-        parser.error("Set model, endpoint and api_key_env in [inference]")
+    agent = args.agent or config.get("agent", "sqlite")
+    if agent not in AGENTS:
+        parser.error(f"Unknown agent {agent!r}. Choose from {', '.join(AGENTS)}.")
+    policy = args.policy or config.get("policy", "baseline")
+    images = (
+        args.window_images
+        if args.window_images is not None
+        else config.get("window_images", True)
+    )
+    budget = config.get("max_queries_per_window", 2)
+    if type(images) is not bool or type(budget) is not int or budget < 0:
+        parser.error(
+            "Use boolean window_images and nonnegative integer max_queries_per_window"
+        )
+    if policy not in ("baseline", "selective", "evidence") or (
+        agent != "sqlite" and policy != "baseline"
+    ):
+        parser.error("Choose a valid SQLite policy")
     env_file = ROOT / ".env"
-    key_name = inference["api_key_env"]
-    key = os.environ.get(key_name) or dotenv_values(env_file).get(key_name)
-    if not key:
-        parser.error(f"Set {key_name} in the repository .env or your shell")
+    keys = dotenv_values(env_file)
 
-    judge = config.get("task_judge")
-    if judge is not None:
-        if not isinstance(judge, dict) or not all(
-            isinstance(judge.get(k), str) and judge[k].strip()
-            for k in ("model", "endpoint")
-        ):
-            parser.error("Set model and endpoint in [task_judge]")
-        provider = judge.get("provider", "openai")
-        if provider not in ("openai", "openjev"):
-            parser.error("task_judge.provider must be openai or openjev")
-        judge_key_name = judge.get("api_key_env")
-        judge_key = (
-            (
-                os.environ.get(judge_key_name)
-                or dotenv_values(env_file).get(judge_key_name)
-            )
-            if judge_key_name
-            else None
+    def key(settings):
+        name = settings.get("api_key_env")
+        if not name:
+            return ""
+        value = os.environ.get(name) or keys.get(name)
+        if not value:
+            parser.error(f"Set {name} in the environment or repository .env")
+        return value
+
+    inference = config.get("inference", {})
+    judge = config.get("task_judge", inference)
+    if agent != "quiet":
+        for settings in (inference, judge):
+            if (
+                not settings.get("model")
+                or not settings.get("endpoint")
+                or settings.get("provider", "openai") != "openai"
+            ):
+                parser.error(
+                    "Configure an OpenAI-compatible model and endpoint for inference and judging"
+                )
+        os.environ.update(
+            OBSERVER_MODEL=inference["model"],
+            TUTOR_MODEL=inference["model"],
+            HOSTED_VLLM_API_BASE=inference["endpoint"],
+            HOSTED_VLLM_API_KEY=key(inference),
+            COCO_HOSTED_MODEL_ROUTES="",
+            USERSENSE_TASK_JUDGE_API_KEY=key(judge),
         )
-        if judge_key_name and not judge_key:
-            parser.error(f"Set {judge_key_name} for the task judge")
-
+    os.environ["PYTHONPATH"] = os.pathsep.join(
+        filter(None, (str(HERE), str(HERE.parent / "src"), os.getenv("PYTHONPATH")))
+    )
     output = ROOT / "logs/usersense"
     output.mkdir(parents=True, exist_ok=True)
     run_dir = Path(tempfile.mkdtemp(dir=output, prefix="harbor-"))
     task = run_dir / "task"
     print(f"Harbor run directory: {run_dir}", flush=True)
-    # uv starts this launcher in Coco's environment. The exporter has its own lockfile.
-    env = os.environ.copy()
-    env.pop("VIRTUAL_ENV", None)
-    exported = subprocess.run(
-        [
-            "uv",
-            "run",
-            "--locked",
-            "--project",
-            "eval/usersense",
-            "python",
-            HERE / "build_task.py",
-            *(["--window-images"] if window_images else []),
-            "--data",
-            config["data"],
-            "--persona",
-            config["persona"],
-            *(["--day", config["day"]] if "day" in config else []),
-            *selection,
-            *(["--judge-context"] if judge is not None else []),
-            *(["--reuse-task", args.reuse_task.resolve()] if args.reuse_task else []),
-            "--out",
-            task,
-        ],
-        cwd=ROOT,
-        env=env,
+    build(
+        ROOT / config["data"],
+        config["persona"],
+        task,
+        config.get("day"),
+        start_window=config.get("start_window", 1),
+        count=config.get("count"),
+        window_images=images,
+        reuse_task=args.reuse_task,
+        task_judge={k: judge[k] for k in ("model", "endpoint")}
+        if agent != "quiet"
+        else None,
     )
-    if exported.returncode:
-        return exported.returncode
-    if judge is not None:
-        settings = {
-            "provider": provider,
-            "model": judge["model"],
-            "endpoint": judge["endpoint"],
-        }
-        (task / "tests/task_judge.json").write_text(json.dumps(settings))
-        manifest = task / "task.toml"
-        content = manifest.read_text().replace(
-            "timeout_sec = 300", "timeout_sec = 604800"
-        )
-        if judge_key:
-            env["USERSENSE_TASK_JUDGE_API_KEY"] = judge_key
-            content += '\n[verifier.env]\nUSERSENSE_TASK_JUDGE_API_KEY = "${USERSENSE_TASK_JUDGE_API_KEY}"\n'
-        manifest.write_text(content)
-    adapter = [
-        sys.executable,
-        str(HERE.parent / "examples/coco_baseline.py"),
-        "--quiet-training",
-    ]
-    if agent in ("sqlite", "sqlite-freehand"):
+    case = json.loads((task / "tests/case.json").read_text())
+    total = len(case["windows"])
+    os.environ["USERSENSE_TOTAL_WINDOWS"] = str(total)
+    examples = HERE.parent / "examples"
+    sqlite_context = agent in {"sqlite", "sqlite-freehand"}
+    if sqlite_context:
         adapter = [
             sys.executable,
-            str(HERE.parent / "examples/sqlite_observer.py"),
+            str(examples / "sqlite_observer.py"),
+            "--policy",
+            policy,
             "--max-queries-per-window",
-            str(max_queries),
+            str(budget),
         ]
-    if agent == "openjev":
-        adapter = [sys.executable, str(HERE.parent / "examples/openjev_router.py")]
-    elif env_file.is_file():
-        adapter.extend(["--env-file", str(env_file)])
-    env.update(
-        OBSERVER_MODEL=inference["model"],
-        TUTOR_MODEL=inference["model"],
-        HOSTED_VLLM_API_BASE=inference["endpoint"],
-        HOSTED_VLLM_API_KEY=key,
-        COCO_HOSTED_MODEL_ROUTES="",
-        PYTHONPATH=os.pathsep.join(filter(None, (str(HERE), env.get("PYTHONPATH")))),
-    )
-    if agent in ("sqlite-freehand", "openjev"):
-        with (task / "tests/case.json").open() as stream:
-            total = len(json.load(stream)["windows"])
         if agent == "sqlite-freehand":
-            adapter.extend(["--freehand-total-queries", str(total * max_queries)])
-        env["USERSENSE_TOTAL_WINDOWS"] = str(total)
-        print(f"Starting Harbor replay for {total} windows", flush=True)
+            adapter += ["--freehand-total-queries", str(total * budget)]
+    elif agent == "quiet":
+        adapter = [sys.executable, str(examples / "quiet_agent.py")]
+    else:
+        adapter = [str(ROOT / ".venv/bin/python"), str(examples / "coco_baseline.py")]
+        if env_file.is_file():
+            adapter += ["--env-file", str(env_file)]
+    if args.local:
+        with (task / "environment/replay/events.jsonl").open() as stream:
+            start = json.loads(next(stream))
+            if start["type"] != "start" or start["version"] != 2:
+                raise ValueError("Invalid task start")
+            report = run_trial(
+                case,
+                map(json.loads, stream),
+                adapter,
+                604800,
+                run_dir / "trial",
+                sqlite_context,
+            )
+        print(json.dumps(report["proactive_support"]))
+        return 0 if report["completed"] else 1
     return subprocess.call(
         [
             "uvx",
@@ -180,23 +153,18 @@ def main():
             "harbor==0.28.0",
             "harbor",
             "run",
-            *(["--yes"] if judge is not None else []),
+            "--yes",
             "-p",
             task,
             "-a",
             "jsonl_agent:JsonlAgent",
             "--ak",
             f"command={shlex.join(adapter)}",
-            *(
-                ["--ak", "sqlite_context=true"]
-                if agent in ("sqlite", "sqlite-freehand", "openjev")
-                else []
-            ),
+            *(["--ak", "sqlite_context=true"] if sqlite_context else []),
             "--jobs-dir",
             run_dir / "jobs",
         ],
         cwd=ROOT,
-        env=env,
     )
 
 

@@ -1,0 +1,3 @@
+{"review_id":"r1","card_id":"c1","reviewer_id":"u1","channel_id":"owner-dm","recipient_ids":["u1"],"worth_raising":"yes","approved_candidate_ids":["g1","g2"]}
+{"review_id":"r2","card_id":"c1","reviewer_id":"u1","channel_id":"launch","recipient_ids":["u1","u2"],"worth_raising":"yes","approved_candidate_ids":["g1"]}
+{"review_id":"r3","card_id":"c1","reviewer_id":"u2","channel_id":"launch","recipient_ids":["u1","u2"],"worth_raising":"yes","approved_candidate_ids":["g1","g2"]}

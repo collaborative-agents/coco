@@ -4,43 +4,8 @@ import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
-from usersense.models.replies import AdapterError, Prediction, Ready, validate_reply
-
-
-class Session:
-    def __init__(self, events, journal):
-        self.events = iter(events)
-        self.journal = journal
-        self.known_workflows = set()
-        self.advance()
-
-    def advance(self):
-        self.batch = []
-        self.pending = None
-        for event in self.events:
-            self.batch.append(event)
-            if event.get("kind") != "preference_feedback":
-                self.pending = event
-                break
-
-    def current(self):
-        return {"events": self.batch, "done": self.pending is None}
-
-    def submit(self, reply):
-        if self.pending is None:
-            raise AdapterError("invalid_output", "Replay is complete")
-        if self.pending["type"] == "start":
-            validate_reply(self.pending["id"], reply, Ready)
-        else:
-            prediction = validate_reply(self.pending["id"], reply, Prediction)
-            prediction.register_workflow(self.known_workflows)
-            print(
-                prediction.model_dump_json(exclude_unset=True),
-                file=self.journal,
-                flush=True,
-            )
-        self.advance()
-        return self.current()
+from usersense.models.replies import AdapterError
+from usersense.replay import Session
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -69,9 +34,16 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < size <= 65536:
                 raise ValueError("Replies must be 1 to 65536 bytes")
             reply = json.loads(self.rfile.read(size))
-            batch = self.server.session.submit(reply)
-        except (ValueError, AdapterError) as exc:
+        except ValueError as exc:
             self.respond(400, {"error": str(exc)})
+            return
+        try:
+            batch = self.server.session.submit(reply)
+        except AdapterError as exc:
+            self.respond(400, {"error": str(exc)})
+            return
+        except (RuntimeError, ValueError, KeyError, IndexError, TypeError):
+            self.respond(500, {"error": "Replay evaluation failed"})
             return
         self.respond(200, batch)
 
@@ -79,8 +51,12 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     with (
         Path("events.jsonl").open() as events,
-        Path("/trial/predictions.jsonl").open("x") as journal,
+        Path("/trial/decisions.jsonl").open("x") as journal,
     ):
         with HTTPServer(("", 8000), Handler) as server:
-            server.session = Session(map(json.loads, events), journal)
+            server.session = Session(
+                map(json.loads, events),
+                json.loads(Path("case.json").read_text()),
+                journal,
+            )
             server.serve_forever()

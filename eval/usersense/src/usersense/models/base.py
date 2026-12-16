@@ -22,6 +22,5 @@ def unique_names(values: list[str]) -> list[str]:
 
 Text = Annotated[str, Field(min_length=1)]
 NonnegativeInt = Annotated[int, Field(ge=0), BeforeValidator(integral_number)]
-VersionOne = Annotated[int, Field(ge=1, le=1), BeforeValidator(integral_number)]
 Names = Annotated[list[Text], Field(min_length=1), AfterValidator(unique_names)]
 Urgency = Literal["now", "can_wait"]

@@ -5,12 +5,12 @@ from typing import Annotated, Literal, Self
 from pydantic import Field, JsonValue, TypeAdapter, model_validator
 from pydantic.experimental.missing_sentinel import MISSING
 
-from .base import MessageModel, Names, NonnegativeInt, Text, Urgency, VersionOne
+from .base import MessageModel, Names, NonnegativeInt, Text
 
 
 class Start(MessageModel):
     type: Literal["start"]
-    version: VersionOne
+    version: Literal[2]
     id: Text
     modalities: Names
 
@@ -52,23 +52,10 @@ class Activity(Trigger):
     payload: ActivityPayload
 
 
-class ReviewedTask(MessageModel):
-    text: Text
-    accepted: bool
-
-
 class PreferenceExample(MessageModel):
     id: Text
-    day: Text
-    at_ms: NonnegativeInt
     trigger_ids: Names
-    worth_raising: bool
-    tasks: Annotated[list[ReviewedTask], Field(max_length=3)] | MISSING = MISSING
-    raise_window_ms: (
-        Annotated[list[NonnegativeInt], Field(min_length=2, max_length=2)] | MISSING
-    ) = MISSING
-    candidate_tasks: list[Text] | MISSING = MISSING
-    urgency: Urgency | MISSING = MISSING
+    feedback: Literal["Accept", "Reject"]
 
 
 class FeedbackPayload(MessageModel):

@@ -135,8 +135,8 @@ def period_references(points, reviewed, published):
     """Clip both sources of workflow labels to the selected activity period."""
     if not points:
         return {"reviewed": [], "published": []}
-    start = min(event["payload"]["start_ns"] for event, _ in points)
-    end = points[-1][0]["payload"]["end_ns"]
+    start = min(event["payload"]["start_ns"] for event in points)
+    end = points[-1]["payload"]["end_ns"]
 
     def clip(intervals):
         return [

@@ -5,55 +5,15 @@ import hashlib
 import json
 import re
 import shutil
-import sys
 import tempfile
 import tomllib
 from pathlib import Path
 
 import usersense
-from usersense.data.trajectory import (
-    WindowImages,
-    split_window_period,
-    support_window_points,
-)
-from usersense.metrics.workflow import (
-    period_references,
-    published_intervals,
-    reviewed_intervals,
-)
+from usersense.data.trajectory import prepare, with_media
 from usersense.models.events import replay_event
-from usersense.replay import preference_feedback
 
 HERE = Path(__file__).resolve().parent
-
-
-def write_events(events_file, events, subject, window_images, total, digest):
-    image_day = None
-    window_number = 0
-    with events_file.open("wb") as stream:
-        for event in events:
-            if event.get("kind") == "activity":
-                window_number += 1
-                print(
-                    f"Exporting window {window_number}/{total} | {event['id']}",
-                    file=sys.stderr,
-                    flush=True,
-                )
-            if window_images and event.get("kind") == "activity":
-                if image_day != event["day"]:
-                    image_day = event["day"]
-                    images = WindowImages(
-                        subject / "simulation" / image_day / "session/raw"
-                    )
-                images.attach(event)
-            line = replay_event.validate_python(event).model_dump_json(
-                exclude_unset=True
-            )
-            data_line = (line + "\n").encode()
-            stream.write(data_line)
-            digest.update(data_line)
-            if window_images and event.get("kind") == "activity":
-                del event["payload"]["activity"]["screens"]
 
 
 def build(
@@ -61,112 +21,32 @@ def build(
     persona,
     out,
     day=None,
-    period=None,
     *,
-    train_percent=None,
+    start_window=1,
+    count=None,
     window_images=False,
     reuse_task=None,
-    judge_context=False,
+    task_judge=None,
 ):
-    if train_percent is not None and (
-        not day or period is not None or not 0 < train_percent < 100
-    ):
-        raise ValueError("Use --train-percent (1–99) with --day and no window counts")
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", persona):
-        raise ValueError(
-            "Use a lowercase persona directory name with letters, digits or hyphens"
-        )
+        raise ValueError("Invalid persona directory name")
     if out.exists():
         raise ValueError(f"Choose a new task directory: {out}")
     subject = data / persona
-    days = sorted(
-        (
-            p.name
-            for p in (subject / "simulation").glob("day-*")
-            if p.is_dir() and p.name[4:].isdigit()
-        ),
-        key=lambda d: int(d[4:]),
+    case, activities = prepare(
+        subject,
+        day,
+        start_window=start_window,
+        count=count,
+        profile="foreground+screen" if window_images else "foreground",
+        task_judge=task_judge,
     )
-    if not days or (day and day not in days):
-        raise ValueError(f"No matching recording for {persona}")
-    origin = int(days[0][4:])
-    reviewed_path = subject / "label/reviewed_workflows.jsonl"
-    days = [day] if day else days
-    reviewed = (
-        reviewed_intervals(reviewed_path, days) if reviewed_path.is_file() else {}
-    )
-    events = [
-        {
-            "type": "start",
-            "id": "start-1",
-            "version": 1,
-            "modalities": (
-                ["foreground", "screen"] if window_images else ["foreground"]
-            ),
-        }
-    ]
-    case = {
-        "persona": persona,
-        "profile": "foreground+screen" if window_images else "foreground",
-        "days": {},
-        "windows": [],
-        "feedback_examples": 0,
-        "training_day": days[0],
-        "reviewed_reference_available": reviewed_path.is_file(),
+    start = {
+        "type": "start",
+        "id": "start-1",
+        "version": 2,
+        "modalities": case["profile"].split("+"),
     }
-    for name in days:
-        labels = subject / "label" / name / "labels/need_support_steps.jsonl"
-        points = support_window_points(
-            subject / "simulation" / name / "session/raw", labels, persona, name
-        )
-        if train_percent is not None:
-            points = list(points)
-            count = len(points) * train_percent // 100
-            period = (1, count, len(points) - count)
-        if period:
-            training, test = split_window_period(points, *period)
-            case["split"] = {
-                "start_window": period[0],
-                "train_windows": len(training),
-                "test_windows": len(test),
-                "cutoff_ns": training[-1][0]["payload"]["end_ns"],
-            }
-        elif name == days[0]:
-            training, test = list(points), []
-        else:
-            training, test = [], list(points)
-        selected = training + test
-        if not selected:
-            raise ValueError(f"No windows in {persona}/{name}")
-        for i, (event, reference) in enumerate(selected):
-            event["day_start_offset_ms"] = (int(name[4:]) - origin) * 86_400_000
-            events.append(event)
-            case["windows"].append(
-                {
-                    "event": {
-                        "id": event["id"],
-                        "day": name,
-                        "payload": {
-                            k: event["payload"][k] for k in ("start_ns", "end_ns")
-                        },
-                    },
-                    "reference": reference,
-                    "training": i < len(training),
-                }
-            )
-            if i + 1 == len(training):
-                feedback = preference_feedback(training)
-                if feedback:
-                    events.append(feedback)
-                    case["feedback_examples"] = len(feedback["payload"]["examples"])
-        spans = {
-            "reviewed": reviewed.get(name, []),
-            "published": published_intervals(labels),
-        }
-        if period:
-            spans = period_references(selected, **spans)
-        case["days"][name] = spans
-
     package = Path(usersense.__file__).parent
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
@@ -200,27 +80,25 @@ def build(
         digest = hashlib.sha256()
         private = json.dumps(case, ensure_ascii=False)
         events_file = service / "events.jsonl"
-        if judge_context:
-            contexts = {
-                e["id"]: {"trigger_id": e["id"], "day": e["day"], **e["payload"]}
-                for e in events
-                if e.get("kind") == "activity"
-            }
-            (verifier / "judge_context.json").write_text(json.dumps(contexts))
+        (service / "case.json").write_text(private)
         if reuse_task is None:
-            write_events(
-                events_file,
-                events,
-                subject,
-                window_images,
-                len(case["windows"]),
-                digest,
-            )
+            from itertools import chain
+
+            with events_file.open("wb") as stream:
+                for event in chain(
+                    [start], with_media(subject, activities, case["profile"])
+                ):
+                    line = replay_event.validate_python(event).model_dump_json(
+                        exclude_unset=True
+                    )
+                    data_line = (line + "\n").encode()
+                    stream.write(data_line)
+                    digest.update(data_line)
         else:
             cached_case = (reuse_task / "tests/case.json").read_text()
             if json.loads(cached_case) != json.loads(private):
                 raise ValueError(
-                    "Prepared task does not match the requested persona, windows, split, labels or profile"
+                    "Prepared task does not match the requested persona, windows, rubric, judge or profile"
                 )
             print(f"Reusing prepared events from {reuse_task}", flush=True)
             with (
@@ -261,47 +139,32 @@ def main():
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--persona", required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--day", help="Select a within-day smoke period")
-    parser.add_argument("--start-window", type=int)
-    parser.add_argument("--train-windows", type=int)
-    parser.add_argument("--test-windows", type=int)
-    parser.add_argument(
-        "--train-percent",
-        type=int,
-        help="Train on the earliest percentage of a day and test on the rest",
-    )
-    parser.add_argument(
-        "--window-images",
-        action="store_true",
-        help="Include up to three screenshots from within each activity window",
-    )
-    parser.add_argument(
-        "--reuse-task",
-        type=Path,
-        help="Reuse recordings from a prepared Harbor task directory",
-    )
-    parser.add_argument("--judge-context", action="store_true")
+    parser.add_argument("--day")
+    parser.add_argument("--start-window", type=int, default=1)
+    parser.add_argument("--count", type=int)
+    parser.add_argument("--window-images", action="store_true")
+    parser.add_argument("--reuse-task", type=Path)
+    parser.add_argument("--task-judge-url")
+    parser.add_argument("--task-judge-model")
     args = parser.parse_args()
-    period = (args.start_window, args.train_windows, args.test_windows)
-    if (
-        args.train_percent is None
-        and any(x is not None for x in (*period, args.day))
-        and not all(x is not None for x in (*period, args.day))
-    ):
-        parser.error(
-            "Use --day, --start-window, --train-windows and --test-windows together"
-        )
+    if bool(args.task_judge_url) != bool(args.task_judge_model):
+        parser.error("Provide both judge URL and model")
+    judge = (
+        {"model": args.task_judge_model, "endpoint": args.task_judge_url}
+        if args.task_judge_model
+        else None
+    )
     try:
         build(
             args.data,
             args.persona,
             args.out,
             args.day,
-            period if any(x is not None for x in period) else None,
-            train_percent=args.train_percent,
+            start_window=args.start_window,
+            count=args.count,
             window_images=args.window_images,
             reuse_task=args.reuse_task,
-            judge_context=args.judge_context,
+            task_judge=judge,
         )
     except (OSError, ValueError) as exc:
         parser.exit(1, f"{exc}\n")

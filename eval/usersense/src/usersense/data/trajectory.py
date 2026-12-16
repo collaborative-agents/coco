@@ -5,7 +5,7 @@ import json
 import subprocess
 from bisect import bisect_left
 from decimal import Decimal
-from itertools import groupby, islice
+from itertools import groupby
 from math import ceil
 
 import pyarrow.parquet as pq
@@ -36,20 +36,8 @@ def foreground_samples(raw):
             latest = focus
 
 
-def support_window_points(raw, labels, persona, day):
-    """Yield (public trigger, private reference) in recording order."""
-    with labels.open() as stream:
-        windows = [json.loads(line) for line in stream]
-    seen = set()
-    for window in windows:
-        window_id = window["window_id"]
-        start, end = window["start_ns"], window["end_ns"]
-        if type(start) is not int or type(end) is not int or not 0 <= start <= end:
-            raise ValueError(f"Invalid support window times for {window_id}")
-        if not isinstance(window_id, str) or not window_id or window_id in seen:
-            raise ValueError(f"Missing or duplicate support window ID: {window_id!r}")
-        seen.add(window_id)
-
+def support_window_points(raw, windows, persona, day):
+    """Emit public activity only. The evaluator owns the opportunity catalog."""
     samples = list(foreground_samples(raw))
     times = [time for time, _ in samples]
     # Windows that close together replay in recording order.
@@ -80,75 +68,7 @@ def support_window_points(raw, labels, persona, day):
                 "activity": {**latest, "foreground_changes": changes},
             },
         }
-        verdict = window.get("final_need_support")
-        reference = None
-        if verdict in ("yes", "no"):
-            tasks = window.get("candidate_tasks", [])
-            if not isinstance(tasks, list) or not all(
-                isinstance(t, str) and t.strip() for t in tasks
-            ):
-                raise ValueError(f"Invalid candidate_tasks for window {window_id}")
-            reference = {
-                "trigger_id": trigger_id,
-                "window_id": window_id,
-                "source": "need_support_steps.final_need_support",
-                "worth_raising": verdict == "yes",
-                "candidate_tasks": tasks,
-            }
-            if window.get("urgency") in ("now", "can_wait"):
-                reference["urgency"] = window["urgency"]
-        yield trigger, reference
-
-
-def sample_day_excerpt(points, fraction, positive_fraction=None):
-    """Choose a contiguous excerpt, breaking ties in favor of the earliest start."""
-    points = list(points)
-    size = ceil(len(points) * Decimal(str(fraction)))
-    positives = [ref is not None and ref["worth_raising"] for _, ref in points]
-    best_start = 0
-    count = best_count = sum(positives[:size])
-    if positive_fraction is not None:
-        target = size * Decimal(str(positive_fraction))
-        for end in range(size, len(points)):
-            count += positives[end] - positives[end - size]
-            if abs(count - target) < abs(best_count - target):
-                best_start = end - size + 1
-                best_count = count
-    excerpt = points[best_start : best_start + size]
-    return excerpt, {
-        "available_windows": len(points),
-        "selected_windows": size,
-        "positive_windows": best_count,
-        "first_trigger_id": excerpt[0][0]["id"] if excerpt else None,
-        "last_trigger_id": excerpt[-1][0]["id"] if excerpt else None,
-    }
-
-
-def split_window_period(points, start_window, train_windows, test_windows):
-    """Select a contiguous, causal within-day training and evaluation period."""
-    if min(start_window, train_windows, test_windows) < 1:
-        raise ValueError("Window position and counts must be positive")
-    start = start_window - 1
-    count = train_windows + test_windows
-    selected = list(islice(points, start, start + count))
-    if len(selected) != count:
-        raise ValueError(
-            f"Expected {count} windows from position {start + 1}, found {len(selected)}"
-        )
-    training, test = selected[:train_windows], selected[train_windows:]
-    cutoff = training[-1][0]["payload"]["end_ns"]
-    if any(
-        event["payload"]["start_ns"] < cutoff or event["payload"]["end_ns"] == cutoff
-        for event, _ in test
-    ):
-        raise ValueError(
-            "The split crosses overlapping or simultaneous windows. Choose another split."
-        )
-    if not all(any(ref is not None for _, ref in part) for part in (training, test)):
-        raise ValueError(
-            "Both parts of the period need at least one labeled support window"
-        )
-    return training, test
+        yield trigger
 
 
 def attach_screen(raw, trigger):
@@ -317,3 +237,130 @@ class WindowImages:
                 }
             )
         payload["activity"]["screens"] = screens
+
+
+def recording_root(subject):
+    return subject / ("recording" if (subject / "recording").is_dir() else "simulation")
+
+
+def prepare(
+    subject,
+    day=None,
+    *,
+    start_window=1,
+    count=None,
+    fraction=1,
+    profile="foreground",
+    workflow_reference=None,
+    task_judge=None,
+):
+    """Select one episode. Only the returned events may be delivered to an agent."""
+    from usersense.data.opportunities import build_cards
+    from usersense.metrics.workflow import (
+        period_references,
+        published_intervals,
+        reviewed_intervals,
+    )
+
+    if start_window < 1 or (count is not None and count < 1) or not 0 < fraction <= 1:
+        raise ValueError("Invalid window selection")
+    if not day and (count is not None or start_window != 1):
+        raise ValueError("Choose a day for a window slice")
+    root = recording_root(subject)
+    days = sorted(
+        (p.name for p in root.glob("day-*") if p.is_dir() and p.name[4:].isdigit()),
+        key=lambda d: int(d[4:]),
+    )
+    if not days or (day and day not in days):
+        raise ValueError(f"No matching recording for {subject.name}")
+    origin = int(days[0][4:])
+    days = [day] if day else days
+    review_path = workflow_reference or subject / "label/reviewed_workflows.jsonl"
+    reviewed = (
+        reviewed_intervals(review_path, days)
+        if workflow_reference or review_path.is_file()
+        else {}
+    )
+    case = {
+        "persona": subject.name,
+        "profile": profile,
+        "days": {},
+        "windows": [],
+        "reviewed_reference_available": review_path.is_file(),
+        "task_judge": task_judge,
+    }
+    events = []
+    for name in days:
+        labels = subject / "label" / name / "labels"
+        path = labels / "need_support_steps.jsonl"
+        windows, cards = build_cards(labels)
+        points = list(
+            support_window_points(
+                root / name / "session/raw", windows.values(), subject.name, name
+            )
+        )
+        start = start_window - 1
+        size = (
+            count
+            if count is not None
+            else ceil((len(points) - start) * Decimal(str(fraction)))
+        )
+        points = points[start : start + size]
+        if not points or len(points) != size:
+            raise ValueError(f"Invalid window range in {subject.name}/{name}")
+        keys = set()
+        for event in points:
+            event["day_start_offset_ms"] = (int(name[4:]) - origin) * 86_400_000
+            key = event["id"].rsplit("/", 1)[1]
+            keys.add(key)
+            events.append(event)
+            case["windows"].append(
+                {
+                    "event": {
+                        "id": event["id"],
+                        "day": name,
+                        "payload": {
+                            k: event["payload"][k] for k in ("start_ns", "end_ns")
+                        },
+                    },
+                    "observation": (windows[key].get("llm") or {}).get("observation")
+                    or event["payload"]["activity"].copy(),
+                }
+            )
+        catalog = []
+        for card in cards:
+            anchors = [k for k in card["anchors"] if k in keys]
+            if anchors:
+                if not card["candidates"]:
+                    raise ValueError(f"No candidates for {anchors}")
+                catalog.append({**card, "anchors": anchors, "card": len(catalog) + 1})
+        case["days"][name] = {
+            **period_references(
+                points, reviewed.get(name, []), published_intervals(path)
+            ),
+            "cards": catalog,
+        }
+    return case, events
+
+
+def with_media(subject, events, profile):
+    images = None
+    previous = None
+    for event in events:
+        raw = recording_root(subject) / event["day"] / "session/raw"
+        if profile != "foreground":
+            event = {
+                **event,
+                "payload": {
+                    **event["payload"],
+                    "activity": event["payload"]["activity"].copy(),
+                },
+            }
+            if profile == "foreground+screen":
+                if previous != event["day"]:
+                    images = WindowImages(raw)
+                    previous = event["day"]
+                images.attach(event)
+            else:
+                attach_screen(raw, event)
+        yield event

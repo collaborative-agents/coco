@@ -11,7 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 Candidate = runpy.run_path(str(ROOT / "examples/sqlite_observer.py"))["Candidate"]
-Store = runpy.run_path(str(ROOT / "harbor/replay_store.py"))["ReplayStore"]
+Store = runpy.run_path(str(ROOT / "src/usersense/data/replay_store.py"))["ReplayStore"]
 
 
 class SqliteObserverTest(unittest.TestCase):
@@ -27,6 +27,7 @@ class SqliteObserverTest(unittest.TestCase):
                     instruction,
                     context,
                     images,
+                    history,
                     *,
                     choices=choices,
                     prompts=prompts,
@@ -85,7 +86,10 @@ class SqliteObserverTest(unittest.TestCase):
             [
                 {
                     **reply,
-                    "memory_edit": {"key": "context", "value": "Check the prior draft"},
+                    "memory_edit": {
+                        "key": "context",
+                        "value": {"note": "Check the prior draft"},
+                    },
                 },
                 {"action": "query", "sql": "SELECT label FROM replay.feedback"},
                 {
@@ -94,13 +98,20 @@ class SqliteObserverTest(unittest.TestCase):
                     "timeout_seconds": 3,
                     "clear_query_history": True,
                 },
-                {**reply, "memory_edit": {"key": "context", "value": None}},
+                {
+                    **reply,
+                    "memory_edit": {"key": "context", "value": None},
+                    "compact_to": "Remember the draft",
+                },
                 reply,
             ]
         )
         requests = []
 
-        def model(name, prompt, context, images):
+        histories = []
+
+        def model(name, prompt, context, images, history):
+            histories.append(list(history))
             requests.append(json.loads(json.dumps(context)))
             return json.dumps(next(answers)), {"prompt_tokens": 5}
 
@@ -132,7 +143,7 @@ class SqliteObserverTest(unittest.TestCase):
                                         {
                                             "id": "feedback",
                                             "trigger_ids": ["a"],
-                                            "worth_raising": True,
+                                            "feedback": "Accept",
                                         }
                                     ]
                                 },
@@ -141,28 +152,21 @@ class SqliteObserverTest(unittest.TestCase):
                 self.assertEqual(
                     [r["sql_calls_remaining"] for r in requests], [2, 2, 1, 0, 0]
                 )
+                note = {"context": {"note": "Check the prior draft"}}
                 self.assertEqual(
-                    [r["context_note"] for r in requests],
-                    [
-                        None,
-                        "Check the prior draft",
-                        "Check the prior draft",
-                        "Check the prior draft",
-                        None,
-                    ],
+                    [r["memory"] for r in requests], [{}, note, note, note, {}]
                 )
-                self.assertTrue(
-                    all(
-                        not {
-                            "released_feedback_for_app",
-                            "recent_windows",
-                            "memory",
-                        }.intersection(r)
-                        for r in requests
-                    )
-                )
+                self.assertEqual(histories[0], [])
+                self.assertIn("Reading", histories[1][-1]["content"])
+                self.assertIn("SELECT label", histories[2][-1]["content"])
+                self.assertNotIn("SELECT label", json.dumps(histories[3]))
+                self.assertTrue(requests[1]["new_preference_feedback"][0]["feedback"])
+                self.assertIn("Remember the draft", histories[-1][-1]["content"])
+                self.assertNotIn("Check the prior draft", json.dumps(histories[-1]))
+                self.assertTrue(all("recent_windows" not in r for r in requests))
+                self.assertEqual(json.loads((root / "memory.json").read_text()), {})
                 self.assertIn(
-                    "worth_raising", requests[2]["queries"][0]["result"]["rows"][0][0]
+                    "feedback", requests[2]["queries"][0]["result"]["rows"][0][0]
                 )
                 self.assertEqual(
                     [q["sql"] for q in requests[3]["queries"]], ["SELECT 42"]
@@ -183,7 +187,7 @@ class SqliteObserverTest(unittest.TestCase):
                 },
                 {
                     "action": "query",
-                    "sql": "SELECT f.jpeg,json_extract(l.label,'$.worth_raising') FROM replay.frame f JOIN replay.feedback_trigger t USING(trigger_id) JOIN replay.feedback l USING(release_id,example_id) WHERE f.ordinal=0",
+                    "sql": "SELECT f.jpeg,json_extract(l.label,'$.feedback') FROM replay.frame f JOIN replay.feedback_trigger t USING(trigger_id) JOIN replay.feedback l USING(release_id,example_id) WHERE f.ordinal=0",
                 },
                 {
                     "action": "offer",
@@ -202,7 +206,7 @@ class SqliteObserverTest(unittest.TestCase):
             ]
         )
 
-        def model(name, instruction, context, images):
+        def model(name, instruction, context, images, history):
             requests.append((json.loads(json.dumps(context)), list(images)))
             return json.dumps(next(answers)), {"total_tokens": 42}
 
@@ -243,7 +247,7 @@ class SqliteObserverTest(unittest.TestCase):
                     reply = agent.predict(event)
                     self.assertEqual(agent.predict(event), reply)
                     if tid == "a":
-                        self.assertEqual(agent.context(100)["memory"], [])
+                        self.assertEqual(json.loads(agent.memory_path.read_text()), {})
                     if tid == "b":
                         self.assertEqual(
                             reply["support"],
@@ -261,7 +265,7 @@ class SqliteObserverTest(unittest.TestCase):
                                         {
                                             "id": "label",
                                             "trigger_ids": ["a"],
-                                            "worth_raising": True,
+                                            "feedback": "Accept",
                                         }
                                     ]
                                 },
@@ -272,14 +276,15 @@ class SqliteObserverTest(unittest.TestCase):
                 self.assertEqual(requests[2][1], [jpeg, jpeg])
                 self.assertEqual(requests[0][0]["released_feedback_for_app"], [])
                 self.assertTrue(
-                    requests[1][0]["released_feedback_for_app"][0]["worth_raising"]
+                    requests[1][0]["released_feedback_for_app"][0]["feedback"]
                 )
-                self.assertEqual(requests[1][0]["memory"][0]["value"], "draft")
-                self.assertEqual(requests[3][0]["memory"][0]["value"], "review")
-                self.assertEqual(agent.context(100)["memory"], [])
+                self.assertEqual(requests[1][0]["memory"]["doc"], "draft")
+                self.assertEqual(requests[3][0]["memory"]["doc"], "review")
+                agent.sync_memory()
+                self.assertEqual(json.loads(agent.memory_path.read_text()), {})
                 self.assertEqual(
                     requests[2][0]["queries"][0]["result"]["rows"],
-                    [[{"image_index": 1}, 1]],
+                    [[{"image_index": 1}, "Accept"]],
                 )
                 for sql in (
                     "DELETE FROM observation",
@@ -364,7 +369,16 @@ class SqliteObserverTest(unittest.TestCase):
                 closing(Store(root / "replay.sqlite")) as store,
                 closing(Candidate(root, "test", model)) as agent,
             ):
-                session = service["Session"](events, stream)
+                case = {
+                    "windows": [{"event": e, "observation": ""} for e in events],
+                    "days": {"day-1": {"published": [], "reviewed": [], "cards": []}},
+                    "persona": "demo",
+                    "profile": "foreground",
+                    "reviewed_reference_available": False,
+                }
+                start = {"type": "start", "version": 2, "id": "start"}
+                session = service["Session"]([start, *events], case, stream)
+                session.submit({"type": "ready", "in_reply_to": "start"})
                 for event in events:
                     store.deliver(event)
                     reply = agent.predict(event)
@@ -375,28 +389,18 @@ class SqliteObserverTest(unittest.TestCase):
             predictions = [
                 json.loads(line) for line in journal.read_text().splitlines()
             ]
-            case = {
-                "windows": [
-                    {
-                        "event": e,
-                        "reference": {"worth_raising": i == 0},
-                        "training": False,
-                    }
-                    for i, e in enumerate(events)
-                ],
-                "days": {"day-1": {"published": [], "reviewed": []}},
-                "persona": "demo",
-                "training_day": "day-1",
-                "feedback_examples": 0,
-                "reviewed_reference_available": False,
-            }
             rewards, report = grade(case, predictions)
-            self.assertEqual(rewards["completed"], 1)
+            self.assertEqual(rewards, {"completed": 0})
+            self.assertIsNone(report["proactive_support"]["reward"])
             self.assertEqual(
-                [w["offer_outcome"] for w in report["windows"]], ["fn", "fp", "tn"]
+                [w["outcome"] for w in report["windows"]],
+                ["failure", "failure", "silent"],
             )
             self.assertEqual(
-                [f["kind"] for f in report["output_failures"]],
+                [
+                    w["prediction"]["output_failure"]["kind"]
+                    for w in report["windows"][:2]
+                ],
                 ["invalid_output", "model_error"],
             )
             with closing(sqlite3.connect(root / "trace.sqlite")) as db:

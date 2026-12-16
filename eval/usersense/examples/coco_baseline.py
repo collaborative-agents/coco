@@ -14,9 +14,7 @@ from types import SimpleNamespace
 
 from dotenv import load_dotenv
 from external_api.llm import prompt_to_text_with_metrics
-from personalization.memory import EvolveConfig, SelfEvolvingLearner
 from personalization.memory.prompts import MEMORY_BLOCK
-from personalization.schemas import LabeledMoment
 from proactive_tutor import instant_suggestion as instant
 from proactive_tutor.agents.tutor import TutorAgent
 from sensing import segment_processor
@@ -88,10 +86,10 @@ def request_suggestion_title(trigger_id, prompt, complete):
 
 
 class CocoBaseline:
-    def __init__(self, adaptation="day1", quiet_training=False):
+    def __init__(self):
         self.workflows = {}
-        self.quiet_training = quiet_training
-        self.training_context = {} if adaptation == "day1" else None
+        self.reactions = []
+        self.offers = {}
         self.preference_memory = ""
         self.current_workflow = None
         self.model = os.environ.get("OBSERVER_MODEL")
@@ -100,69 +98,11 @@ class CocoBaseline:
         self.tutor_model = os.environ.get("TUTOR_MODEL") or self.model
 
     def learn_preferences(self, event):
-        self.quiet_training = False
-        if self.training_context is None:
-            return
-        moments = []
         for example in event["payload"]["examples"]:
-            trigger_id = example["trigger_ids"][-1]
-            context = self.training_context[trigger_id]
-            wanted = example["worth_raising"]
-            tasks = example.get("candidate_tasks", [])
-            moments.append(
-                LabeledMoment(
-                    moment_id=example["id"],
-                    observation_id=trigger_id,
-                    session_id=context["day"],
-                    ts=context["ts"],
-                    need_support="yes" if wanted else "no",
-                    label_confidence=1.0,
-                    label_sources=["usersense.preference_feedback"],
-                    label_rationale=json.dumps(
-                        {
-                            "worth_raising": wanted,
-                            "urgency": example.get("urgency"),
-                            "candidate_tasks": tasks,
-                        },
-                        ensure_ascii=False,
-                    ),
-                    observer_input=context["activity"],
-                    observer_output=context["observer_output"],
-                    target_observation=context["activity"],
-                    target_user_intent=context["task"],
-                    target_suggestion_type="unspecified" if wanted else "none",
-                    target_suggestion="\n".join(tasks) if wanted else "",
-                )
-            )
-        self.training_context = None
-        if not moments:
-            return
-        print(
-            f"Learning personalization memory from {len(moments)} labeled windows",
-            file=sys.stderr,
-            flush=True,
-        )
-        learner = SelfEvolvingLearner(
-            prediction_model=self.model,
-            config=EvolveConfig(
-                batch_size=4,
-                reflect_correct=4,
-                concurrency=4,
-                gen_max_tokens=2048,
-                role_max_tokens=4096,
-            ),
-        )
-        memory = learner.learn(moments, out_dir=os.getenv("USERSENSE_MEMORY_DIR"))
-        if learner.skipped_batches:
-            raise RuntimeError("Personalization could not process all training batches")
-        if memory.bullets:
-            self.preference_memory = memory.render(with_ids=False)
-        if self.preference_memory:
-            print(self.preference_memory, file=sys.stderr, flush=True)
-        print(
-            f"Personalization finished with {len(memory.bullets)} preference rules",
-            file=sys.stderr,
-            flush=True,
+            goal = self.offers.pop(example["id"])
+            self.reactions.append({"goal": goal, "feedback": example["feedback"]})
+        self.preference_memory = "Previous offers and user responses: " + json.dumps(
+            self.reactions[-24:]
         )
 
     def predict(self, trigger):
@@ -237,23 +177,7 @@ class CocoBaseline:
             task = observation.get(
                 "current_task"
             ) or segment_processor._extract_task_label(raw)
-            if self.training_context is not None:
-                self.training_context[trigger["id"]] = {
-                    "day": trigger["day"],
-                    "ts": (trigger.get("day_start_offset_ms", 0) + trigger["at_ms"])
-                    / 1000,
-                    "activity": self.context,
-                    "observer_output": raw,
-                    "task": task,
-                }
             self.context += "\n" + raw
-            if self.quiet_training:
-                return {
-                    "type": "prediction",
-                    "trigger_id": trigger["id"],
-                    "workflow": workflow,
-                    "support": [],
-                }
             detector = ProgressDetector(
                 SimpleNamespace(_observer_model=self.model), None, None
             )
@@ -315,6 +239,7 @@ class CocoBaseline:
                         operation="instant_suggestion",
                     ),
                 )
+                self.offers[trigger["id"]] = title
                 suggestions.append({"tasks": [title], "urgency": urgency})
         return {
             "type": "prediction",
@@ -349,28 +274,16 @@ class CocoBaseline:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--env-file", type=Path)
-    parser.add_argument(
-        "--quiet-training",
-        action="store_true",
-        help="Stay quiet until preference feedback. Skip unscored training support calls.",
-    )
-    parser.add_argument(
-        "--adaptation",
-        choices=("day1", "none"),
-        default="day1",
-        help="Learn support preferences with Coco personalization at the training cutoff (default: day1)",
-    )
     args = parser.parse_args()
     if args.env_file:
         if not args.env_file.is_file():
             parser.error(f"No env file at {args.env_file}")
         load_dotenv(args.env_file)
     os.environ.setdefault("COCO_LITELLM_RATE_LIMIT_RETRIES", "5")
-    agent = CocoBaseline(args.adaptation, quiet_training=args.quiet_training)
+    agent = CocoBaseline()
     completed = 0
     day = None
     started = monotonic()
-    received_feedback = False
     for line in sys.stdin:
         event = json.loads(line)
         with redirect_stdout(sys.stderr):
@@ -385,13 +298,6 @@ def main():
                 reply = agent.predict(event)
             elif event["kind"] == "preference_feedback":
                 agent.learn_preferences(event)
-                received_feedback = True
-                count = len(event["payload"]["examples"])
-                print(
-                    f"Received {count} preference examples from {event['day']} (adaptation={args.adaptation})",
-                    file=sys.stderr,
-                    flush=True,
-                )
                 continue
             elif event["kind"] == "question":
                 print(f"Answering {event['id']}", file=sys.stderr, flush=True)
@@ -414,10 +320,6 @@ def main():
                 file=sys.stderr,
                 flush=True,
             )
-    if args.quiet_training and not received_feedback:
-        sys.exit(
-            "--quiet-training requires a replay with a preference feedback boundary"
-        )
 
 
 if __name__ == "__main__":

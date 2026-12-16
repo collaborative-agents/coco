@@ -12,12 +12,12 @@ The final response has `done: true`; consume any feedback included with it.
 - For each `activity`, reply with a `prediction` linked to its exact `trigger_id`.
   Introduce a workflow with an ID and goal, reuse the ID on returning to the
   same goal, omit the field to continue it, or send null for unknown.
-- Consume `preference_feedback` without replying. Its labels cover only past activities.
+- Consume `preference_feedback` without replying. It carries Accept or Reject for your preceding offer.
 - A prediction might look like
   `{"type":"prediction","trigger_id":"<current ID>","workflow":{"id":"w1","goal":"Prepare the guide"},"support":[{"tasks":["Add the backup procedure"],"urgency":"can_wait"}]}`.
 
 The Python models in `/app/usersense/models/events.py` define incoming events.
-Use `/app/usersense/models/replies.py` for the fields of each reply. Every activity,
-including training activity, contributes to workflow evaluation where a
-reference exists. Held-out support decisions are graded for offer F1, task
-match and urgency. The service records predictions as they are submitted.
+Use `/app/usersense/models/replies.py` for reply fields. Every activity counts
+from the first window. Offer at most one support goal per window. The evaluator
+judges the goal and its timing. You do not need to execute the task. Silence
+produces no feedback. Workflow identity is reported separately.

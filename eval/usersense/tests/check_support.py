@@ -1,276 +1,165 @@
-"""First-day support feedback and held-out window-level metrics."""
+"""Check reviewed cards, semantic matching, binary feedback and repeat credit."""
 
 import json
-import subprocess
-import sys
 import unittest
-from functools import partial
-from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 
-from usersense.metrics.proactive_support import (
-    proactive_support_metrics,
-    score_proactive_support,
-)
-from usersense.metrics.task_match import judge_window_matches, semantic_matches
-from usersense.models.events import PreferenceFeedback
+from usersense.data.opportunities import reviewed_cards
+from usersense.data.trajectory import prepare
+from usersense.metrics.proactive_support import score
+from usersense.metrics.report import grade
+from usersense.metrics.task_match import Match, judge
+from usersense.replay import Session
 
-EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+DATA = Path(__file__).parent / "fixtures"
 
 
 class SupportTest(unittest.TestCase):
-    def test_offer_and_task_scores_have_separate_denominators(self):
-        def window(ref, tasks, training=False):
-            return score_proactive_support(
-                {
-                    "trigger_id": "w",
-                    "support": [{"tasks": tasks, "urgency": "now"}] if tasks else [],
-                },
-                ref,
-                training,
-            )
-
+    def test_reviewed_goals(self):
+        windows = {
+            key: {
+                "session_id": "demo",
+                "final_need_support": "yes",
+                "workflow_id": "writing",
+                "issue": "edit draft",
+                "candidate_tasks": ["unreviewed suggestion"],
+                "again_because": None,
+            }
+            for key in ("a", "b", "c", "d")
+        }
         yes = {
-            "worth_raising": True,
-            "candidate_tasks": ["Draft a reply", "Send the notes"],
+            "done": True,
+            "worth_raising": "yes",
+            "urgency_choice": "now",
+            "tasks": ["check references", "excluded"],
+            "tasks_no": ["excluded"],
         }
-        no = {"worth_raising": False, "candidate_tasks": ["Send the notes"]}
-        rows = [
-            window(yes, [], True),
-            window(None, ["Draft a reply"]),
-            window(yes, ["Something else", "Send THE notes!"]),
-            window(yes, []),
-            window(no, ["Send the notes"]),
-            window(no, []),
-            window({"worth_raising": True}, ["Draft a reply"]),
-        ]
-        metrics = proactive_support_metrics(rows)
-        self.assertEqual([metrics[k] for k in ("tp", "fp", "fn", "tn")], [2, 1, 1, 1])
-        self.assertAlmostEqual(metrics["offer_f1"], 2 / 3)
-        self.assertEqual(metrics["candidate_windows"], 2)
-        self.assertNotIn("first_candidate_match_rate", metrics)
-        self.assertNotIn("first_candidate_hits", metrics)
-        self.assertNotIn("first_candidate_match", rows[2])
-        self.assertEqual(metrics["any_candidate_match_rate"], 0.5)
-        self.assertIsNone(proactive_support_metrics([window(no, [])])["offer_f1"])
-
-    def test_episode_matching_and_boundaries(self):
-        def row(day, tasks, offer=False, failed=False, training=False):
-            ref = (
-                None
-                if tasks is None
-                else {"worth_raising": bool(tasks), "candidate_tasks": tasks}
-            )
-            pred = {
-                "trigger_id": day + "/w",
-                "support": [{"tasks": ["other"]}] if offer else [],
-            }
-            if failed:
-                pred["output_failure"] = {"kind": "invalid_output"}
-            return score_proactive_support(pred, ref, training)
-
-        rows = [
-            row("p/day-1", ["A", "B"]),
-            row(
-                "p/day-1", ["b!", "C"], offer=True
-            ),  # direct hit on the shared B episode
-            row("p/day-1", ["C"]),  # no common task across all three
-            row("p/day-1", []),
-            row("p/day-1", [], offer=True),  # two windows late for C
-            row("p/day-1", [], offer=True),  # duplicate/outside tolerance
-            row("p/day-2", ["D"]),  # day boundary
-            row("p/day-2", [], failed=True),  # charged, never credited
-            row("p/day-2", None),
-            row("p/day-2", [], offer=True),
-            row("p/day-2", ["E"], training=True),
-            row("p/day-2", ["F"]),
-        ]
-        scores = proactive_support_metrics(iter(rows))
-        self.assertEqual((scores["episode_count"], scores["episode_hits"]), (4, 2))
-        self.assertEqual(scores["episode_precision"], 2 / 5)
-        self.assertEqual(scores["episode_recall"], 2 / 4)
-        self.assertEqual(scores["episode_f1"], 4 / 9)
-        self.assertIsNone(proactive_support_metrics([])["episode_f1"])
-
-    def test_urgency_uses_the_first_offer_on_heldout_positive_windows(self):
-        def window(urgencies, label, *, wanted=True, training=False):
-            offers = [{"tasks": ["Other task"], "urgency": u} for u in urgencies]
-            return score_proactive_support(
-                {"trigger_id": "w", "support": offers},
-                {"worth_raising": wanted, "urgency": label},
-                training,
-            )
-
-        rows = [
-            window(["can_wait"], "can_wait"),
-            window(["can_wait", "now"], "now"),
-            window([], "now"),
-            window(["now"], "now", training=True),
-            window(["now"], "now", wanted=False),
-            window(["now"], None),
-        ]
+        reviews = {
+            "a": yes,
+            "b": {**yes, "same_raising_as": "a"},
+            "c": {**yes, "worth_raising": "no"},
+            "d": {**yes, "tasks": ["fix typos"]},
+        }
+        data = {"session": "demo", "windows": reviews}
+        cards = reviewed_cards(windows, data)
+        self.assertEqual([c["anchors"] for c in cards], [["a", "b"], ["d"]])
         self.assertEqual(
-            [r["urgency_correct"] for r in rows], [True, False, False, None, None, None]
+            [c["candidates"] for c in cards], [["check references"], ["fix typos"]]
         )
-        summary = proactive_support_metrics(rows)
-        self.assertEqual(summary["urgency_windows"], 3)
-        self.assertEqual(summary["urgency_offers"], 2)
-        self.assertEqual(summary["urgency_hits"], 1)
-        self.assertEqual(summary["urgency_accuracy"], 1 / 3)
-        self.assertEqual(summary["urgency_accuracy_when_offered"], 1 / 2)
-        self.assertIsNone(
-            proactive_support_metrics(rows[2:])["urgency_accuracy_when_offered"]
-        )
-        self.assertIsNone(proactive_support_metrics(rows[3:])["urgency_accuracy"])
+        with self.assertRaises(ValueError):
+            reviewed_cards(windows, {**data, "session": "wrong"})
+        reviews["b"]["same_raising_as"] = "c"
+        with self.assertRaises(ValueError):
+            reviewed_cards(windows, data)
+        del reviews["b"]
+        with self.assertRaises(ValueError):
+            reviewed_cards(windows, data)
 
-    def test_harbor_judge_keeps_exact_scores_on_failure(self):
-        config = {"provider": "openai", "endpoint": "http://judge/v1", "model": "judge"}
-        ref = {"worth_raising": True, "candidate_tasks": ["Write a note"]}
+    def test_scoring(self):
+        raised = set()
+        m = Match(card=1, candidate=1, reason="same goal", exception=None)
+        for exception, reward in [
+            ("resolved", -1),
+            ("declined", -1),
+            ("deferred", -0.5),
+            (None, 1),
+            (None, -0.5),
+            ("resolved", -1),
+        ]:
+            m.exception = exception
+            self.assertEqual(score(m, raised), reward)
+        self.assertEqual(raised, {1})
+        m.card = None
+        with self.assertRaises(ValueError):
+            m.check([])
+        m.candidate = None
+        m.exception = None
+        self.assertEqual(score(m.check([]), raised), -1)
 
-        def window(tid, tasks):
-            return score_proactive_support(
-                {"trigger_id": tid, "support": [{"tasks": tasks}] if tasks else []},
-                ref,
-                False,
-            )
-
-        windows = [
-            window("exact", ["Write a note"]),
-            window("silent", []),
-            window("other", ["Draft a memo"]),
-        ]
-        contexts = {w["trigger_id"]: {"activity": {"app": "editor"}} for w in windows}
+    def test_feedback_order_and_regrading(self):
+        case, events = prepare(DATA / "demo", task_judge={"model": "fake"})
+        start = {"type": "start", "version": 2, "id": "s"}
+        session = Session([start, *events], case)
+        session.submit({"type": "ready", "in_reply_to": "s"})
+        match = Match(card=1, candidate=1, exception=None, reason="private assessment")
         with patch(
-            "usersense.metrics.task_match.semantic_matches", return_value=[True]
-        ) as judge:
-            metrics = judge_window_matches(windows, contexts, config)
-            self.assertEqual(judge.call_count, 1)
-            self.assertEqual(judge.call_args.args[-1], contexts["other"])
-            self.assertEqual(metrics["semantic_candidate_match_rate"], 2 / 3)
-        with patch(
-            "usersense.metrics.task_match.semantic_matches",
-            side_effect=ValueError("bad judge output"),
-        ) as judge:
-            metrics = judge_window_matches(windows, contexts, config)
-            self.assertEqual(judge.call_count, 3)
-            self.assertEqual(metrics["task_judge_errors"], 1)
-            self.assertIsNone(metrics["semantic_candidate_match_rate"])
-            self.assertIsNone(windows[-1]["semantic_candidate_match"])
-            self.assertEqual(
-                [w["any_candidate_match"] for w in windows], [True, False, False]
-            )
-
-    def test_semantic_judge_grades_only_heldout_nonexact_offers(self):
-        ref = {"worth_raising": True, "candidate_tasks": ["Send the notes"]}
-        pred = {
-            "trigger_id": "w",
-            "support": [{"tasks": ["Email the notes", "Delete them"]}],
-        }
-        response = {"choices": [{"message": {"content": '{"matches":[true,false]}'}}]}
-        judge = partial(
-            semantic_matches, "http://localhost:8080/v1", "test-judge", timeout=5
-        )
-        with patch(
-            "usersense.metrics.task_match.urlopen",
-            return_value=BytesIO(json.dumps(response).encode()),
+            "usersense.metrics.proactive_support.judge", return_value=(match, {})
         ) as call:
-            self.assertIsNone(
-                score_proactive_support(pred, ref, True, judge)["any_candidate_match"]
-            )
-            exact = {
-                "trigger_id": "w",
-                "support": [{"tasks": ["Other", "Send the notes!"]}],
-            }
-            self.assertTrue(
-                score_proactive_support(exact, ref, False, judge)["any_candidate_match"]
-            )
-            call.assert_not_called()
-            row = score_proactive_support(pred, ref, False, judge)
-        self.assertTrue(row["any_candidate_match"])
-        call.assert_called_once()
-        request = call.call_args.args[0]
-        content = json.loads(json.loads(request.data)["messages"][1]["content"])
-        self.assertEqual(
-            content,
-            {
-                "suggestions": ["Email the notes", "Delete them"],
-                "candidates": ["Send the notes"],
-            },
-        )
-        with patch(
-            "usersense.metrics.task_match.urlopen",
-            return_value=BytesIO(b'{"choices":[]}'),
-        ):
-            with self.assertRaisesRegex(ValueError, "Task judge"):
-                score_proactive_support(pred, ref, False, judge)
-
-    def test_feedback_is_delivered_before_later_decisions_and_heldout_tasks_are_private(
-        self,
-    ):
-        cli = [
-            sys.executable,
-            "-m",
-            "usersense.cli",
-            "--data",
-            str(Path(__file__).parent / "fixtures"),
-            "--persona",
-            "demo",
-        ]
-        events = [
-            json.loads(line)
-            for line in subprocess.check_output(
-                cli + ["--all-days", "--preview"]
-            ).splitlines()
-        ]
-        self.assertEqual(
-            [e["kind"] for e in events],
-            ["activity", "activity", "preference_feedback", "activity"],
-        )
-        feedback = events[2]
-        PreferenceFeedback.model_validate(feedback)
-        self.assertEqual(
-            [e["worth_raising"] for e in feedback["payload"]["examples"]], [True, False]
-        )
-        self.assertNotIn("Complete the backup section", json.dumps(events))
-        # This adapter can only produce the right decision if it receives the training
-        # labels and retains state. It reads its inputs from stdin.
-        worker = """
-import json,sys
-seen = set()
-example_task = None
-for line in sys.stdin:
-    e = json.loads(line)
-    if e["type"] == "start":
-        reply = {"type":"ready","in_reply_to":e["id"]}
-    elif e["kind"] == "preference_feedback":
-        examples = e["payload"]["examples"]
-        assert all(set(x["trigger_ids"]) <= seen for x in examples)
-        example_task = next(x["candidate_tasks"][0] for x in examples if x["worth_raising"])
-        continue
-    elif e["kind"] == "activity":
-        seen.add(e["id"])
-        offers = [{"tasks":[example_task.upper() + "!"],"urgency":"now"}] if example_task else []
-        reply = {"type":"prediction","trigger_id":e["id"],"support":offers}
-    else:
-        reply = {"type":"answer","trigger_id":e["id"],"fields":{"app":None}}
-    print(json.dumps(reply),flush=True)
-"""
-        for selection in (["--all-days"], ["--day", "day-2", "--point", "1"]):
-            with self.subTest(selection=selection):
-                result = json.loads(
-                    subprocess.check_output(
-                        cli + selection + ["--agent", sys.executable, "-c", worker]
-                    )
+            for i, event in enumerate(events):
+                batch = session.submit(
+                    {
+                        "type": "prediction",
+                        "trigger_id": event["id"],
+                        "support": [
+                            {"tasks": ["draft backup notes"], "urgency": "now"}
+                        ],
+                    }
                 )
-                summary = result["proactive_support"]
-                self.assertEqual(summary["feedback_examples"], 2)
-                self.assertEqual(summary["tp"], 1)
-                self.assertEqual(summary["fn"], 0)
-                self.assertEqual(summary["tn"], 0)
-                self.assertEqual(summary["offer_f1"], 1)
-                self.assertEqual(summary["any_candidate_match_rate"], 1)
-                self.assertEqual(summary["urgency_windows"], 1)
+                example = batch["events"][0]["payload"]["examples"]
+                tid = event["id"]
                 self.assertEqual(
-                    summary["urgency_accuracy"], 0
-                )  # Offered now, labeled can_wait.
+                    example,
+                    [
+                        {
+                            "id": tid,
+                            "trigger_ids": [tid],
+                            "feedback": ["Accept", "Reject", "Accept"][i],
+                        }
+                    ],
+                )
+                self.assertNotIn("private assessment", json.dumps(batch))
+                self.assertEqual(batch["done"], i == 2)
+                if i < 2:
+                    self.assertEqual(batch["events"][1], events[i + 1])
+            rewards, report = grade(case, session.rows)
+            self.assertEqual(call.call_count, 3)
+        self.assertEqual(rewards["reward"], 1.5)
+        self.assertEqual(rewards["coverage"], 1)
+        self.assertEqual(
+            report["proactive_support"]["counts"], {"accepted": 2, "repeat": 1}
+        )
+        session.rows[1]["reward"] = 1
+        with self.assertRaisesRegex(ValueError, "Inconsistent ledger"):
+            grade(case, session.rows)
+
+    def test_invalid_judge_format_requires_valid_match(self):
+        config = {"endpoint": "https://unused", "model": "test"}
+        invalid = {"card": None, "candidate": 1, "exception": None, "reason": "invalid"}
+        valid = {**invalid, "candidate": None}
+        with patch(
+            "usersense.metrics.task_match.complete",
+            side_effect=[(json.dumps(invalid), {})] * 3 + [(json.dumps(valid), {})],
+        ) as call:
+            match, _ = judge(config, [], {})
+            self.assertIsNone(match.card)
+            self.assertEqual(call.call_count, 4)
+
+    def test_silence_does_not_consume_credit(self):
+        case, events = prepare(DATA / "demo", "day-1", task_judge={"model": "fake"})
+        session = Session([{"type": "start", "version": 2, "id": "s"}, *events], case)
+        session.submit({"type": "ready", "in_reply_to": "s"})
+        with patch(
+            "usersense.metrics.proactive_support.judge",
+            return_value=(
+                Match(card=1, candidate=1, reason="match", exception=None),
+                {},
+            ),
+        ) as call:
+            batch = session.submit(
+                {"type": "prediction", "trigger_id": events[0]["id"], "support": []}
+            )
+            self.assertEqual(batch["events"], [events[1]])
+            call.assert_not_called()
+            session.submit(
+                {
+                    "type": "prediction",
+                    "trigger_id": events[1]["id"],
+                    "support": [{"tasks": ["draft notes"], "urgency": "can_wait"}],
+                }
+            )
+        _, report = grade(case, session.rows)
+        self.assertEqual(
+            report["proactive_support"]["accepted_offsets"][0]["offset_seconds"], 1
+        )
+        self.assertEqual(report["proactive_support"]["reward"], 1)
