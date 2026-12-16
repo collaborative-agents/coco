@@ -1,0 +1,195 @@
+"""Private single-user reward judge and its complete model-facing contract."""
+
+import os
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from usersense.inference import complete
+from usersense.prompts.proactive_support import RETRY_PROMPT, SYSTEM_PROMPT
+
+Timing = Literal["resolved", "declined", "deferred"]
+
+
+class Activity(BaseModel):
+    trigger_id: str
+    end_ns: int
+    observation: str | dict
+    agent_summary: str | None = None
+    prior_offer: list[str] | None = None
+    feedback: Literal["Accept", "Reject"] | None = None
+
+
+class ActiveConstraint(BaseModel):
+    kind: Timing
+    trigger_id: str
+    reason: str
+
+
+class NearMiss(BaseModel):
+    offer: str
+    reason: str
+
+
+class Rubric(BaseModel):
+    must_match: list[str] = []
+    acceptable_examples: list[str] = []
+    near_misses: list[NearMiss] = []
+    active_constraints: list[ActiveConstraint] = []
+
+
+class JudgeCard(BaseModel):
+    """Only preference definitions and already active constraints cross this boundary."""
+
+    card: int
+    anchors: list[str]
+    issue: str | None
+    candidates: list[str] = Field(min_length=1)
+    recurrence: str | None
+    rubric: Rubric | None = None
+
+    @classmethod
+    def from_card(cls, card, observed):
+        rubric = card.get("rubric")
+        criteria = None
+        if rubric:
+            active = []
+            for rule in rubric.get("constraints", []):
+                start = rule["from_window_id"]
+                if start not in observed or rule.get("until_window_id") in observed:
+                    continue
+                active.append(
+                    ActiveConstraint(
+                        kind=rule["kind"],
+                        trigger_id=observed[start],
+                        reason=rule["reason"],
+                    )
+                )
+            criteria = Rubric(
+                must_match=rubric.get("must_match", []),
+                acceptable_examples=rubric.get("acceptable_examples", []),
+                near_misses=rubric.get("near_misses", []),
+                active_constraints=active,
+            )
+        return cls(
+            card=card["card"],
+            anchors=card["anchors"],
+            issue=card.get("issue"),
+            candidates=card["candidates"],
+            recurrence=card.get("recurrence"),
+            rubric=criteria,
+        )
+
+
+class JudgeInput(BaseModel):
+    """Exactly what the model receives. No full episode, credentials or future activity."""
+
+    offer: list[str] = Field(min_length=1)
+    activity: list[Activity] = Field(min_length=1, max_length=10)
+    cards: list[JudgeCard]
+    credited_cards: list[int]
+
+
+class Judgment(BaseModel):
+    """Private verdict. The verifier checks the same reward rules offline."""
+
+    model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
+    card: int | None
+    candidate: int | None
+    exception: Timing | None
+    reward: float
+    evidence_ids: list[str]
+    reason: str = Field(min_length=1)
+
+    def check(self, request: JudgeInput):
+        available = {a.trigger_id for a in request.activity}
+        if self.card is None:
+            if self.candidate is not None or self.exception is not None:
+                raise ValueError("Unmatched offer has a candidate or exception")
+        else:
+            if not 1 <= self.card <= len(request.cards):
+                raise ValueError("Unknown card number")
+            card = request.cards[self.card - 1]
+            if not self.candidate or not 1 <= self.candidate <= len(card.candidates):
+                raise ValueError("Unknown candidate number")
+            rules = card.rubric.active_constraints if card.rubric else []
+            available.update(rule.trigger_id for rule in rules)
+            terminal = [r for r in rules if r.kind in ("resolved", "declined")]
+            # A recorded resolution or refusal outranks an active deferral.
+            required = terminal or (
+                rules if self.exception not in ("resolved", "declined") else []
+            )
+            if required and not any(
+                r.kind == self.exception and r.trigger_id in self.evidence_ids
+                for r in required
+            ):
+                raise ValueError("Apply and cite the active timing constraint")
+        if self.exception and not self.evidence_ids:
+            raise ValueError("A timing exception needs observed evidence")
+        if not set(self.evidence_ids) <= available:
+            raise ValueError("Unknown or unavailable evidence ID")
+        expected = self.expected_reward(request.credited_cards)
+        if self.reward != expected:
+            raise ValueError(
+                f"Expected reward {expected} for this match and credit history"
+            )
+        return self
+
+    def expected_reward(self, credited_cards):
+        if self.card is None or self.exception in ("resolved", "declined"):
+            return -1
+        if self.exception == "deferred" or self.card in credited_cards:
+            return -0.5
+        return 1
+
+    @property
+    def outcome(self):
+        if self.card is None:
+            return "unmatched"
+        return self.exception or ("accepted" if self.reward == 1 else "repeat")
+
+
+class ProactiveSupportJudge:
+    """Assess one interruption. No access to the replay session or agent memory."""
+
+    def __init__(self, config):
+        self.config = config
+
+    def evaluate(self, request: JudgeInput) -> tuple[Judgment, dict | None]:
+        if not request.cards:
+            return Judgment(
+                card=None,
+                candidate=None,
+                exception=None,
+                reward=-1,
+                evidence_ids=[],
+                reason="No eligible cards",
+            ), None
+        if not self.config:
+            raise ValueError("Configure a task judge for online offers")
+        messages = [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": request.model_dump_json(exclude_none=True)},
+        ]
+        for attempt in range(6):
+            raw, usage = complete(
+                self.config["endpoint"],
+                self.config["model"],
+                os.getenv("USERSENSE_TASK_JUDGE_API_KEY"),
+                messages,
+            )
+            try:
+                return Judgment.model_validate_json(raw).check(request), usage
+            except ValueError as exc:
+                if attempt == 5:
+                    raise
+                error = (
+                    exc.errors()[0]["msg"]
+                    if isinstance(exc, ValidationError)
+                    else str(exc)
+                )
+                messages = [
+                    *messages[:2],
+                    {"role": "assistant", "content": raw},
+                    {"role": "user", "content": RETRY_PROMPT.format(error=error)},
+                ]

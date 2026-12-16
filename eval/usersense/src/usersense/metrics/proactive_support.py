@@ -1,87 +1,82 @@
 """Apply one reward per decision and keep credit private to this rollout."""
 
-from collections import Counter
+from collections import Counter, deque
 
-from usersense.metrics.task_match import Match, judge
-
-
-def score(match, raised):
-    if match.card is None or match.exception in ("resolved", "declined"):
-        return -1
-    if match.exception == "deferred" or match.card in raised:
-        return -0.5
-    raised.add(match.card)
-    return 1
-
-
-def decision(prediction, match, raised):
-    """Deterministic ledger entry, shared by live replay and verification."""
-    row = {
-        "trigger_id": prediction["trigger_id"],
-        "prediction": prediction,
-        "feedback": None,
-    }
-    if "output_failure" in prediction:
-        return {**row, "reward": None, "outcome": "failure"}
-    if not prediction["support"]:
-        return {**row, "reward": 0, "outcome": "silent"}
-    reward = score(match, raised)
-    outcome = (
-        "accepted"
-        if reward > 0
-        else match.exception or ("unmatched" if match.card is None else "repeat")
-    )
-    return {
-        **row,
-        "match": match.model_dump(),
-        "reward": reward,
-        "outcome": outcome,
-        "feedback": "Accept" if reward > 0 else "Reject",
-    }
+from usersense.metrics.judge import (
+    Activity,
+    JudgeCard,
+    JudgeInput,
+    Judgment,
+    ProactiveSupportJudge,
+)
 
 
 class SupportEvaluator:
+    """Build causal inputs and commit verified rewards once, in recording order."""
+
     def __init__(self, case):
         self.case = case
-        self.history = []
+        self.judge = ProactiveSupportJudge(case.get("task_judge"))
+        self.history = deque(maxlen=9)
         self.raised = {day: set() for day in case["days"]}
+        self.observed = {day: {} for day in case["days"]}
+        self.index = 0
 
-    def evaluate(self, prediction):
-        point = self.case["windows"][len(self.history)]
+    def evaluate(self, prediction, *, recorded=None):
+        """When verifying a recorded row, never request another model judgment."""
+        point = self.case["windows"][self.index]
         event = point["event"]
-        if prediction["trigger_id"] != event["id"]:
+        tid = event["id"]
+        if prediction["trigger_id"] != tid:
             raise ValueError("Prediction out of order")
         day = event["day"]
-        cards = self.case["days"][day]["cards"]
-        current = [event["id"], prediction.get("summary") or point["observation"]]
-        match = None
-        usage = None
-        if prediction["support"]:
-            if cards:
-                config = self.case.get("task_judge")
-                if not config:
-                    raise ValueError("Configure a task judge for online offers")
-                match, usage = judge(
-                    config,
-                    cards,
-                    {
-                        "activity": [*self.history[-9:], current],
-                        "goal": prediction["support"][0]["tasks"],
-                        "observation": point["observation"],
-                    },
-                )
-                match.check(cards)
+        current = Activity(
+            trigger_id=tid,
+            end_ns=event["payload"]["end_ns"],
+            observation=point["observation"],
+            agent_summary=prediction.get("summary"),
+        )
+        row = {"trigger_id": tid, "prediction": prediction, "feedback": None}
+        key = tid.rsplit("/", 1)[-1]
+        if "output_failure" in prediction:
+            row.update(reward=None, outcome="failure")
+        elif not prediction["support"]:
+            row.update(reward=0, outcome="silent")
+        else:
+            observed = {**self.observed[day], key: tid}
+            request = JudgeInput(
+                offer=prediction["support"][0]["tasks"],
+                activity=[*self.history, current],
+                cards=[
+                    JudgeCard.from_card(c, observed)
+                    for c in self.case["days"][day]["cards"]
+                ],
+                credited_cards=sorted(self.raised[day]),
+            )
+            if recorded is None:
+                verdict, usage = self.judge.evaluate(request)
             else:
-                match = Match(
-                    card=None,
-                    candidate=None,
-                    exception=None,
-                    reason="No eligible cards",
-                )
-        row = decision(prediction, match, self.raised[day])
-        if usage is not None:
-            row["judge_usage"] = usage
+                verdict = Judgment.model_validate(
+                    {**recorded["match"], "reward": recorded["reward"]}
+                ).check(request)
+                usage = recorded.get("judge_usage")
+            row.update(
+                match=verdict.model_dump(exclude={"reward"}),
+                reward=verdict.reward,
+                outcome=verdict.outcome,
+                feedback="Accept" if verdict.reward == 1 else "Reject",
+            )
+            if usage is not None:
+                row["judge_usage"] = usage
+            # Keep the current request immutable for audit and retries.
+            current = current.model_copy(
+                update={"prior_offer": request.offer, "feedback": row["feedback"]}
+            )
+            if verdict.reward == 1:
+                self.raised[day].add(verdict.card)
+        self.observed[day][key] = tid
         self.history.append(current)
+        self.index += 1
         return row
 
 

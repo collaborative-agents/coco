@@ -76,16 +76,49 @@ def load_windows(path):
     return windows
 
 
+def desktop_rubric(record, windows):
+    """Only single-user window constraints can be resolved by desktop replay."""
+    rubric = record.get("rubric")
+    if rubric is None:
+        return {}
+    if rubric.get("deliveries"):
+        raise ValueError("Desktop replay cannot judge explicit delivery routes")
+    for rule in rubric.get("constraints", []):
+        if (
+            rule.get("recipient_ids")
+            or "from_event_id" in rule
+            or "until_event_id" in rule
+        ):
+            raise ValueError("Desktop timing constraints require window references")
+        for prefix in ("from", "until"):
+            key = rule.get(prefix + "_window_id")
+            if key is None and prefix == "until" and "until_ns" not in rule:
+                continue
+            if key not in windows:
+                raise ValueError(f"Unknown constraint window {key}")
+            window = windows[key]
+            when = rule.get(prefix + "_ns")
+            if when is not None and not window["start_ns"] <= when < window["end_ns"]:
+                raise ValueError(f"Constraint timestamp outside {key}")
+    return {"rubric": rubric}
+
+
 def build_cards(labels):
     windows = load_windows(labels / "need_support_steps.jsonl")
     review = labels / "human_annotations.json"
     if review.exists():
-        return windows, reviewed_cards(windows, json.loads(review.read_text()))
+        annotations = json.loads(review.read_text())
+        cards = reviewed_cards(windows, annotations)
+        for card in cards:
+            root = card["anchors"][0]
+            card.update(desktop_rubric(annotations["windows"][root], windows))
+        return windows, cards
     if not (labels / "opportunities.jsonl").exists():
         # Small exported snippets can contain only window annotations.
         cards = [
             {
                 "anchors": [key],
+                **desktop_rubric(w, windows),
                 "issue": w.get("issue"),
                 "recurrence": w.get("again_because"),
                 "candidates": w["candidate_tasks"],
@@ -101,21 +134,24 @@ def build_cards(labels):
     for i, op in enumerate(rows(labels / "opportunities.jsonl"), 1):
         group = [windows[k] for k in op["windows"]]
         covered.extend(op["windows"])
-        # The aggregate label sometimes omits alternatives in later windows.
-        tasks = list(op["candidate_tasks"])
-        for w in group:
-            tasks.extend(w["candidate_tasks"])
+        tasks = [t["goal"] if isinstance(t, dict) else t for t in op["candidate_tasks"]]
+        # A finalized rubric defines its own approved alternatives. Older aggregate
+        # labels sometimes omit alternatives found only on later windows.
+        if "rubric" not in op:
+            for w in group:
+                tasks.extend(w["candidate_tasks"])
         cards.append(
             {
                 "card": i,
                 "anchors": op["windows"],
-                "workflow": op["workflow_id"],
+                **desktop_rubric(op, windows),
+                "workflow": op.get("workflow_id"),
                 "issue": op["issue"],
-                "urgency": op["urgency"],
+                "urgency": op.get("urgency"),
                 "candidates": list(dict.fromkeys(tasks)),
-                "rationale": op["rationale"],
-                "recurrence": group[0]["again_because"],
-                "evidence": {w["window_id"]: w["evidence"] for w in group},
+                "rationale": op.get("rationale"),
+                "recurrence": group[0].get("again_because"),
+                "evidence": {w["window_id"]: w.get("evidence", []) for w in group},
             }
         )
     if sorted(covered) != sorted(

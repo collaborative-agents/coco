@@ -7,9 +7,9 @@ from unittest.mock import patch
 
 from usersense.data.opportunities import reviewed_cards
 from usersense.data.trajectory import prepare
-from usersense.metrics.proactive_support import score
+from usersense.metrics.judge import Judgment
+from usersense.metrics.proactive_support import SupportEvaluator
 from usersense.metrics.report import grade
-from usersense.metrics.task_match import Match, judge
 from usersense.replay import Session
 
 DATA = Path(__file__).parent / "fixtures"
@@ -57,34 +57,79 @@ class SupportTest(unittest.TestCase):
             reviewed_cards(windows, data)
 
     def test_scoring(self):
-        raised = set()
-        m = Match(card=1, candidate=1, reason="same goal", exception=None)
+        def respond(endpoint, model, key, messages):
+            return json.dumps(next(results)), {}
+
         for exception, reward in [
             ("resolved", -1),
             ("declined", -1),
             ("deferred", -0.5),
             (None, 1),
-            (None, -0.5),
-            ("resolved", -1),
         ]:
-            m.exception = exception
-            self.assertEqual(score(m, raised), reward)
-        self.assertEqual(raised, {1})
-        m.card = None
-        with self.assertRaises(ValueError):
-            m.check([])
-        m.candidate = None
-        m.exception = None
-        self.assertEqual(score(m.check([]), raised), -1)
+            with self.subTest(exception=exception):
+                case, events = prepare(
+                    DATA / "demo",
+                    "day-1",
+                    task_judge={"model": "fake", "endpoint": "stub"},
+                )
+                evaluator = SupportEvaluator(case)
+                results = iter(
+                    [
+                        {
+                            "card": 1,
+                            "candidate": 1,
+                            "exception": exception,
+                            "reason": "prior state",
+                            "reward": reward,
+                            "evidence_ids": [events[0]["id"]],
+                        },
+                        {
+                            "card": 1,
+                            "candidate": 1,
+                            "exception": None,
+                            "reason": "eligible or repeat",
+                            "reward": -0.5 if reward == 1 else 1,
+                            "evidence_ids": [],
+                        },
+                    ]
+                )
+                with patch("usersense.metrics.judge.complete", side_effect=respond):
+                    rows = [
+                        evaluator.evaluate(
+                            {
+                                "type": "prediction",
+                                "trigger_id": e["id"],
+                                "support": [
+                                    {"tasks": ["draft notes"], "urgency": "now"}
+                                ],
+                            }
+                        )
+                        for e in events
+                    ]
+                self.assertEqual(rows[0]["reward"], reward)
+                self.assertEqual(
+                    rows[1]["outcome"], "repeat" if reward == 1 else "accepted"
+                )
+                grade(case, rows)
 
     def test_feedback_order_and_regrading(self):
         case, events = prepare(DATA / "demo", task_judge={"model": "fake"})
         start = {"type": "start", "version": 2, "id": "s"}
         session = Session([start, *events], case)
         session.submit({"type": "ready", "in_reply_to": "s"})
-        match = Match(card=1, candidate=1, exception=None, reason="private assessment")
+
+        def assess(request):
+            return Judgment(
+                card=1,
+                candidate=1,
+                exception=None,
+                reason="private assessment",
+                reward=-0.5 if request.credited_cards else 1,
+                evidence_ids=[],
+            ), {}
+
         with patch(
-            "usersense.metrics.proactive_support.judge", return_value=(match, {})
+            "usersense.metrics.judge.ProactiveSupportJudge.evaluate", side_effect=assess
         ) as call:
             for i, event in enumerate(events):
                 batch = session.submit(
@@ -123,26 +168,21 @@ class SupportTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Inconsistent ledger"):
             grade(case, session.rows)
 
-    def test_invalid_judge_format_requires_valid_match(self):
-        config = {"endpoint": "https://unused", "model": "test"}
-        invalid = {"card": None, "candidate": 1, "exception": None, "reason": "invalid"}
-        valid = {**invalid, "candidate": None}
-        with patch(
-            "usersense.metrics.task_match.complete",
-            side_effect=[(json.dumps(invalid), {})] * 3 + [(json.dumps(valid), {})],
-        ) as call:
-            match, _ = judge(config, [], {})
-            self.assertIsNone(match.card)
-            self.assertEqual(call.call_count, 4)
-
     def test_silence_does_not_consume_credit(self):
         case, events = prepare(DATA / "demo", "day-1", task_judge={"model": "fake"})
         session = Session([{"type": "start", "version": 2, "id": "s"}, *events], case)
         session.submit({"type": "ready", "in_reply_to": "s"})
         with patch(
-            "usersense.metrics.proactive_support.judge",
+            "usersense.metrics.judge.ProactiveSupportJudge.evaluate",
             return_value=(
-                Match(card=1, candidate=1, reason="match", exception=None),
+                Judgment(
+                    card=1,
+                    candidate=1,
+                    reason="match",
+                    exception=None,
+                    reward=1,
+                    evidence_ids=[],
+                ),
                 {},
             ),
         ) as call:

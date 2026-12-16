@@ -1,7 +1,9 @@
 """Verify the private judgment ledger without making a second model call."""
 
-from usersense.metrics.proactive_support import decision, proactive_support_metrics
-from usersense.metrics.task_match import Match
+from usersense.metrics.proactive_support import (
+    SupportEvaluator,
+    proactive_support_metrics,
+)
 from usersense.metrics.workflow import (
     daily_workflow_identity,
     period_references,
@@ -14,21 +16,20 @@ def grade(case, rows):
     planned = len(case["windows"])
     if not rows or len(rows) > planned:
         raise ValueError(f"Expected {planned} decisions, received {len(rows)}")
-    raised = {day: set() for day in case["days"]}
+    evaluator = SupportEvaluator(case)
     known = set()
     predictions = []
     events = []
     for point, row in zip(case["windows"][: len(rows)], rows, strict=True):
         event = point["event"]
-        day = event["day"]
         pred = validate_reply(event["id"], row["prediction"], Prediction)
         pred.register_workflow(known)
-        match = None
-        if pred.support:
-            match = Match.model_validate(row["match"]).check(case["days"][day]["cards"])
         raw = pred.model_dump(exclude_unset=True)
-        expected = decision(raw, match, raised[day])
-        if expected != {k: v for k, v in row.items() if k != "judge_usage"}:
+        try:
+            expected = evaluator.evaluate(raw, recorded=row)
+        except (KeyError, ValueError, TypeError) as exc:
+            raise ValueError(f"Inconsistent ledger at {event['id']}: {exc}") from exc
+        if expected != row:
             raise ValueError(f"Inconsistent ledger at {event['id']}")
         predictions.append(raw)
         events.append(event)

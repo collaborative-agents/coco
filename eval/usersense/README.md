@@ -36,7 +36,16 @@ See [events](src/usersense/models/events.py), [replies](src/usersense/models/rep
 
 ## Read a result
 
-Every window counts. The [judge](src/usersense/metrics/task_match.py) compares the proposed goal with the [private opportunities](src/usersense/data/opportunities.py) and assesses timing. Execution quality is outside the task.
+Every window counts. The [proactive support judge](src/usersense/metrics/judge.py) assesses whether the proposed goal is welcome now. The [prompt](src/usersense/prompts/proactive_support.py) defines matching, timing, repeat credit and reward precedence. Execution quality is outside the task.
+
+The model receives exactly the fields of `JudgeInput` on each offer.
+
+- `offer` contains one intervention expressed as task strings.
+- `activity` includes the current window and up to nine previous windows. Each contains elapsed time and a recorded observation (the window’s observation text when available, otherwise foreground activity). Agent summaries are labeled separately. Recent offers include their binary responses.
+- `cards` contains the day’s [private catalog](src/usersense/data/opportunities.py), including anchor IDs, approved candidates, issue, recurrence and any applicable rubric. Desktop rubrics can specify `must_match`, `acceptable_examples`, `near_misses` and constraints activated by `from_window_id` until `until_window_id` (exclusive). Future activity, inactive constraints and raw reviewer notes are withheld. A later anchor can identify the goal without establishing its timing.
+- `credited_cards` lists the day’s previously accepted cards, including those outside the recent history.
+
+The judge returns a reward, card and candidate numbers, timing exception, evidence IDs and private reason. Invalid replies are retried. The verifier checks references and reward consistency against the same context without model calls. Only the binary response is delivered to the agent. Silence and empty catalogs need no inference.
 
 | Decision | Reward | Public response |
 | --- | ---: | --- |
