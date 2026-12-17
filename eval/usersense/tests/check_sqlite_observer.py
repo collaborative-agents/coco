@@ -343,9 +343,18 @@ class SqliteObserverTest(unittest.TestCase):
             {
                 "type": "trigger",
                 "kind": "activity",
+                "source": "desktop",
+                "at_ms": 1,
+                "day_start_offset_ms": 0,
                 "id": str(i),
                 "day": "day-1",
-                "payload": {"activity": {}, "start_ns": i, "end_ns": i + 1},
+                "payload": {
+                    "boundary": "support_window",
+                    "start_ms": 0,
+                    "activity": {"app": "Editor"},
+                    "start_ns": i,
+                    "end_ns": i + 1,
+                },
             }
             for i in range(3)
         ]
@@ -376,9 +385,9 @@ class SqliteObserverTest(unittest.TestCase):
                     "profile": "foreground",
                     "reviewed_reference_available": False,
                 }
-                start = {"type": "start", "version": 2, "id": "start"}
-                session = service["Session"]([start, *events], case, stream)
-                session.submit({"type": "ready", "in_reply_to": "start"})
+                env = service["UserSenseEnv"](case, events)
+                session = service["AgentSession"](env, case["profile"], stream)
+                session.submit({"type": "ready", "in_reply_to": "start-1"})
                 for event in events:
                     store.deliver(event)
                     reply = agent.predict(event)

@@ -7,10 +7,11 @@ from unittest.mock import patch
 
 from usersense.data.opportunities import reviewed_cards
 from usersense.data.trajectory import prepare
+from usersense.env import UserSenseEnv
 from usersense.metrics.judge import Judgment
 from usersense.metrics.proactive_support import SupportEvaluator
 from usersense.metrics.report import grade
-from usersense.replay import Session
+from usersense.protocol import AgentSession
 
 DATA = Path(__file__).parent / "fixtures"
 
@@ -114,9 +115,9 @@ class SupportTest(unittest.TestCase):
 
     def test_feedback_order_and_regrading(self):
         case, events = prepare(DATA / "demo", task_judge={"model": "fake"})
-        start = {"type": "start", "version": 2, "id": "s"}
-        session = Session([start, *events], case)
-        session.submit({"type": "ready", "in_reply_to": "s"})
+        env = UserSenseEnv(case, events)
+        session = AgentSession(env, case["profile"])
+        session.submit({"type": "ready", "in_reply_to": "start-1"})
 
         def assess(request):
             return Judgment(
@@ -157,21 +158,22 @@ class SupportTest(unittest.TestCase):
                 self.assertEqual(batch["done"], i == 2)
                 if i < 2:
                     self.assertEqual(batch["events"][1], events[i + 1])
-            rewards, report = grade(case, session.rows)
+            rewards, report = env.evaluate_task_performance()
             self.assertEqual(call.call_count, 3)
         self.assertEqual(rewards["reward"], 1.5)
         self.assertEqual(rewards["coverage"], 1)
         self.assertEqual(
             report["proactive_support"]["counts"], {"accepted": 2, "repeat": 1}
         )
-        session.rows[1]["reward"] = 1
+        report["windows"][1]["reward"] = 1
         with self.assertRaisesRegex(ValueError, "Inconsistent ledger"):
-            grade(case, session.rows)
+            grade(case, report["windows"])
 
     def test_silence_does_not_consume_credit(self):
         case, events = prepare(DATA / "demo", "day-1", task_judge={"model": "fake"})
-        session = Session([{"type": "start", "version": 2, "id": "s"}, *events], case)
-        session.submit({"type": "ready", "in_reply_to": "s"})
+        env = UserSenseEnv(case, events)
+        session = AgentSession(env, case["profile"])
+        session.submit({"type": "ready", "in_reply_to": "start-1"})
         with patch(
             "usersense.metrics.judge.ProactiveSupportJudge.evaluate",
             return_value=(
@@ -198,7 +200,7 @@ class SupportTest(unittest.TestCase):
                     "support": [{"tasks": ["draft notes"], "urgency": "can_wait"}],
                 }
             )
-        _, report = grade(case, session.rows)
+        _, report = env.evaluate_task_performance()
         self.assertEqual(
             report["proactive_support"]["accepted_offsets"][0]["offset_seconds"], 1
         )

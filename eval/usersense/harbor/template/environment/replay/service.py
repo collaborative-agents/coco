@@ -4,8 +4,9 @@ import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+from usersense.env import UserSenseEnv
 from usersense.models.replies import AdapterError
-from usersense.replay import Session
+from usersense.protocol import AgentSession, recorded_activities
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -49,14 +50,14 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    case = json.loads(Path("case.json").read_text())
+    profile = case["profile"]
     with (
-        Path("events.jsonl").open() as events,
+        UserSenseEnv(
+            case, lambda: recorded_activities(Path("events.jsonl"), profile)
+        ) as env,
         Path("/trial/decisions.jsonl").open("x") as journal,
+        HTTPServer(("", 8000), Handler) as server,
     ):
-        with HTTPServer(("", 8000), Handler) as server:
-            server.session = Session(
-                map(json.loads, events),
-                json.loads(Path("case.json").read_text()),
-                journal,
-            )
-            server.serve_forever()
+        server.session = AgentSession(env, profile, journal)
+        server.serve_forever()

@@ -1,6 +1,6 @@
 # UserSense
 
-UserSense replays one person’s recorded activity in chronological order. One agent session spans all selected windows and days. The CLI and Harbor share the [replay loop](src/usersense/replay.py), [reward rules](src/usersense/metrics/proactive_support.py) and [report verifier](src/usersense/metrics/report.py).
+UserSense replays one person’s recorded activity in chronological order. One agent session spans all selected windows and days. The CLI and Harbor share the [UserSenseEnv](src/usersense/env.py), [reward rules](src/usersense/metrics/proactive_support.py) and [report verifier](src/usersense/metrics/report.py).
 
 Local specifications, rubrics and experiment reports live under `logs/usersense/docs/` at the repository root. Team recordings are a proposed extension.
 
@@ -24,6 +24,39 @@ For a model-backed run, follow the [Harbor instructions](harbor/README.md). The 
 - Use `--start-window 109 --count 40` for a contiguous one-based slice, `--point 109` for a single window, or `--replay-fraction 0.1` for the first tenth of each day. A slice includes only opportunities anchored in that slice.
 - Use `--all-personas` for separate sessions across all recordings and a macro average of per-person reward rates. Compare policies on identical windows and catalogs.
 
+## Run the environment directly
+
+The Python API follows the environment pattern in [Collaborative Gym](https://github.com/SALT-NLP/collaborative-gym/blob/main/collaborative_gym/core.py#L44). UserSense has one acting agent and a fixed recording. The fourth step result indicates time-limit truncation. This is a standalone interface with no Gym dependency.
+
+Run this example from the repository root in the UserSense Python environment. It evaluates the always-silent policy without model calls.
+
+```python
+from pathlib import Path
+from usersense.data.trajectory import prepare
+from usersense.env import UserSenseEnv
+
+subject = Path("eval/usersense/examples/data/01-kyel-snippet")
+case, activities = prepare(subject, day="day-1")
+with UserSenseEnv(case, activities) as env:
+    obs, _ = env.reset()
+    while True:
+        action = {"support": []}
+        obs, reward, terminated, truncated, info = env.step(action)
+        if terminated or truncated:
+            break
+    metrics, report = env.evaluate_task_performance()
+    print(metrics)
+```
+
+- `reset()` returns the first scheduled activity and clears feedback, workflow assignments, episode history and credit. For large recordings pass a callable that opens a fresh iterator on each reset. Use `lambda: with_media(subject, activities, case["profile"])` for lazy frames with `with_media` from `usersense.data.trajectory`.
+- `get_obs()` returns a copy of the public observation without advancing. Only pass this observation to the policy. The case, reward, info and report are private to the experiment driver.
+- `step(action)` takes one [Action](src/usersense/models/replies.py). An offer looks like `{"support": [{"tasks": ["Compare the two dates"], "urgency": "now"}]}`. For offers configure `task_judge={"model": ..., "endpoint": ...}` in `prepare`. The environment supplies the trigger ID. Invalid actions raise before consuming a decision.
+- `obs["activity"]` holds the next activity event. `obs["feedback"]` holds the preceding offer’s Accept or Reject, or `None` for silence. Consume feedback even when the last activity has ended and `activity` is `None`.
+- Natural completion sets `terminated`. An optional constructor limit `max_steps` sets `truncated` when it cuts the episode short. An adapter output failure has reward `None`. Incomplete trials receive no official total.
+- `info["decision"]` is the private journal entry. `evaluate_task_performance()` verifies the ledger without model calls. `close()` releases the activity stream and is called automatically on context exit.
+
+The [protocol adapter](src/usersense/protocol.py) owns the JSONL handshake, trigger references and feedback messages. The CLI and Harbor use the same adapter. Only a prediction advances the environment.
+
 ## Implement an adapter
 
 Pass the JSONL command last, after `--agent`. For offers on labeled recordings, supply `--task-judge-url` (the OpenAI-compatible base URL) and `--task-judge-model` before the command. Set `USERSENSE_TASK_JUDGE_API_KEY` if the judge requires credentials.
@@ -32,7 +65,7 @@ Pass the JSONL command last, after `--agent`. For offers on labeled recordings, 
 2. Return one prediction per activity. Use an empty support list for silence or offer a concrete goal. Optionally track a workflow. Omission continues the workflow and explicit null clears it.
 3. Consume Accept or Reject after each offer without replying. The last offer also receives feedback. Silence has no response.
 
-See [events](src/usersense/models/events.py), [replies](src/usersense/models/replies.py) and the [SQLite example](examples/sqlite_observer.py). The Python replay API also supports a final question in the same session.
+See [events](src/usersense/models/events.py), [replies](src/usersense/models/replies.py) and the [SQLite example](examples/sqlite_observer.py). The [JSONL driver](src/usersense/cli/jsonl.py) also supports a final question in the same agent session.
 
 ## Read a result
 

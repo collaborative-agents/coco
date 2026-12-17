@@ -36,9 +36,9 @@ class OutputFailure(MessageModel):
     last_request: Annotated[int, Field(ge=1)]
 
 
-class Prediction(MessageModel):
-    type: Literal["prediction"]
-    trigger_id: Text
+class Action(MessageModel):
+    """One decision, independent of the JSONL transport."""
+
     # Omission continues the previous assignment. Explicit null clears it.
     workflow: Workflow | None | MISSING = MISSING
     summary: Text | MISSING = MISSING
@@ -62,6 +62,11 @@ class Prediction(MessageModel):
                     "invalid_output", "A new workflow ID requires a goal"
                 )
             known.add(workflow.id)
+
+
+class Prediction(Action):
+    type: Literal["prediction"]
+    trigger_id: Text
 
 
 class Answer(MessageModel):

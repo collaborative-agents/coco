@@ -4,10 +4,11 @@ import asyncio
 import json
 from contextlib import ExitStack, closing
 
+from usersense.cli.jsonl import run_agent
 from usersense.data.replay_store import ReplayStore
 from usersense.data.trajectory import prepare, with_media
-from usersense.metrics.report import grade
-from usersense.replay import replay
+from usersense.env import UserSenseEnv
+from usersense.protocol import AgentSession
 
 
 def run_persona(args, persona):
@@ -28,9 +29,12 @@ def run_persona(args, persona):
         workflow_reference=args.workflow_reference,
         task_judge=config,
     )
-    activities = with_media(subject, events, profile)
+
+    def activities():
+        return with_media(subject, events, profile)
+
     if args.preview:
-        for event in activities:
+        for event in activities():
             print(json.dumps(event, ensure_ascii=False))
         return None
     folder = args.trial_dir
@@ -54,22 +58,12 @@ def run_trial(case, activities, command, timeout, folder, sqlite_context):
                 store = stack.enter_context(
                     closing(ReplayStore(agent_dir / "replay.sqlite"))
                 )
-        rows, _ = asyncio.run(
-            replay(
-                command,
-                activities,
-                None,
-                ["foreground", "screen"]
-                if case["profile"] != "foreground"
-                else ["foreground"],
-                timeout,
-                case=case,
-                store=store,
-                journal=journal,
-                agent_dir=agent_dir if store else None,
-            )
+        env = stack.enter_context(UserSenseEnv(case, activities))
+        session = AgentSession(env, case["profile"], journal)
+        asyncio.run(
+            run_agent(session, command, timeout, store=store, agent_dir=agent_dir)
         )
-        rewards, report = grade(case, rows)
+        rewards, report = env.evaluate_task_performance()
         if folder:
             for key, value in (("report", report), ("reward", rewards)):
                 (folder / f"{key}.json").write_text(json.dumps(value, indent=2) + "\n")

@@ -14,6 +14,7 @@ from pathlib import Path
 from build_task import build
 from dotenv import dotenv_values
 from usersense.cli.persona import run_trial
+from usersense.protocol import recorded_activities
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -132,18 +133,16 @@ def main():
         if env_file.is_file():
             adapter += ["--env-file", str(env_file)]
     if args.local:
-        with (task / "environment/replay/events.jsonl").open() as stream:
-            start = json.loads(next(stream))
-            if start["type"] != "start" or start["version"] != 2:
-                raise ValueError("Invalid task start")
-            report = run_trial(
-                case,
-                map(json.loads, stream),
-                adapter,
-                604800,
-                run_dir / "trial",
-                sqlite_context,
-            )
+        report = run_trial(
+            case,
+            lambda: recorded_activities(
+                task / "environment/replay/events.jsonl", case["profile"]
+            ),
+            adapter,
+            604800,
+            run_dir / "trial",
+            sqlite_context,
+        )
         print(json.dumps(report["proactive_support"]))
         return 0 if report["completed"] else 1
     return subprocess.call(

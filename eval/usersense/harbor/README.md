@@ -28,7 +28,7 @@ Copy [example.toml](example.toml) into `eval/usersense/harbor/local/my-run.toml`
 ## Review the implementation
 
 1. [run.py](run.py) reads the configuration and [build_task.py](build_task.py) packages the activities and private case.
-2. [jsonl_agent.py](jsonl_agent.py) runs the adapter. The [replay service](template/environment/replay/service.py) advances the [shared session](../src/usersense/replay.py) after each valid reply. It records the judgment before delivering binary feedback.
+2. [jsonl_agent.py](jsonl_agent.py) runs the adapter. The [replay service](template/environment/replay/service.py) uses the [protocol adapter](../src/usersense/protocol.py) to reset [UserSenseEnv](../src/usersense/env.py) after the ready reply and step it once per prediction. It records the judgment before delivering binary feedback.
 3. [verify.py](template/tests/verify.py) checks the recorded decisions with [grade](../src/usersense/metrics/report.py). Verification makes no model calls.
 
 The launcher prints the run directory under `logs/usersense/`. Harbor puts `report.json` and `reward.json` under `jobs/*/*/verifier/`. Local mode runs a trusted adapter with the same prepared events and stores `case.json`, `decisions.jsonl`, `report.json` and `reward.json` under `trial/`. Keep both the task and results private.

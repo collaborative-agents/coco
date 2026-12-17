@@ -12,6 +12,7 @@ from pathlib import Path
 import usersense
 from usersense.data.trajectory import prepare, with_media
 from usersense.models.events import replay_event
+from usersense.protocol import start_event
 
 HERE = Path(__file__).resolve().parent
 
@@ -41,12 +42,7 @@ def build(
         profile="foreground+screen" if window_images else "foreground",
         task_judge=task_judge,
     )
-    start = {
-        "type": "start",
-        "id": "start-1",
-        "version": 2,
-        "modalities": case["profile"].split("+"),
-    }
+    start = start_event(case["profile"])
     package = Path(usersense.__file__).parent
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:

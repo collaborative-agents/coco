@@ -30,7 +30,6 @@ class HarborReplayTest(unittest.TestCase):
             output = Path(tmp) / "results"
             events = task / "environment/replay/events.jsonl"
             with (
-                events.open() as stream,
                 transcript.open("x") as journal,
                 HTTPServer(("127.0.0.1", 0), service["Handler"]) as server,
                 subprocess.Popen(
@@ -40,9 +39,12 @@ class HarborReplayTest(unittest.TestCase):
                     text=True,
                 ) as adapter,
             ):
-                server.session = service["Session"](
-                    map(json.loads, stream), json.loads(case.read_text()), journal
+                prepared = json.loads(case.read_text())
+                profile = prepared["profile"]
+                env = service["UserSenseEnv"](
+                    prepared, lambda: service["recorded_activities"](events, profile)
                 )
+                server.session = service["AgentSession"](env, profile, journal)
                 thread = threading.Thread(target=server.serve_forever, daemon=True)
                 thread.start()
 
@@ -81,6 +83,7 @@ class HarborReplayTest(unittest.TestCase):
                         ],
                     )
                 finally:
+                    env.close()
                     server.shutdown()
                     thread.join()
                     adapter.stdin.close()

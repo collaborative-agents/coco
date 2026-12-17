@@ -8,11 +8,13 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from usersense.cli.jsonl import run_agent
 from usersense.data.opportunities import load_windows
 from usersense.data.trajectory import prepare, support_window_points
+from usersense.env import UserSenseEnv
 from usersense.models.events import Activity
 from usersense.models.replies import AdapterError
-from usersense.replay import replay
+from usersense.protocol import AgentSession
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 DATA = Path(__file__).parent / "fixtures"
@@ -102,22 +104,16 @@ for line in sys.stdin:
     print(json.dumps(reply), flush=True)
 """
 
-        def run(events):
-            return asyncio.run(
-                replay(
-                    [sys.executable, "-c", adapter],
-                    events,
-                    None,
-                    ["foreground"],
-                    10,
-                    case=case,
-                )
-            )
+        def run(case, events):
+            with UserSenseEnv(case, events) as env:
+                session = AgentSession(env, case["profile"])
+                asyncio.run(run_agent(session, [sys.executable, "-c", adapter], 10))
+                return env.evaluate_task_performance()[1]["windows"]
 
-        predictions, _ = run(points)
+        predictions = run(case, points)
         self.assertEqual(predictions[-1]["prediction"]["workflow"], {"id": "w"})
         with self.assertRaisesRegex(AdapterError, "new workflow ID requires a goal"):
-            run(points[1:])
+            run(*prepare(DATA / "demo", "day-1", start_window=2))
 
     def test_quiet_agent(self):
         for point in (1, 2):
@@ -143,6 +139,36 @@ for line in sys.stdin:
                 {"silent": 1},
             )
 
+    def test_final_question_uses_same_worker_without_extra_decision(self):
+        case, activities = prepare(DATA / "demo", "day-1")
+        last = activities[-1]
+        question = {
+            "type": "trigger",
+            "kind": "question",
+            "source": "evaluator",
+            "id": "recall",
+            "day": last["day"],
+            "day_start_offset_ms": 0,
+            "at_ms": last["at_ms"],
+            "payload": {"prompt": "Which app was last visible?", "fields": ["app"]},
+        }
+        with UserSenseEnv(case, activities) as env:
+            session = AgentSession(env, case["profile"])
+            answer = asyncio.run(
+                run_agent(
+                    session,
+                    [sys.executable, str(EXAMPLES / "quiet_agent.py")],
+                    10,
+                    question=question,
+                )
+            )
+            self.assertEqual(
+                answer["fields"]["app"], last["payload"]["activity"]["app"]
+            )
+            self.assertEqual(
+                len(env.evaluate_task_performance()[1]["windows"]), len(activities)
+            )
+
     def test_adapter_failures_are_incomplete(self):
         case, activities = prepare(DATA / "demo", "day-1", count=1)
         for script, timeout, code in [
@@ -152,16 +178,11 @@ for line in sys.stdin:
             ("pass", 10, "worker_exit"),
         ]:
             with self.subTest(code=code), self.assertRaises(AdapterError) as raised:
-                asyncio.run(
-                    replay(
-                        [sys.executable, "-c", script],
-                        activities,
-                        None,
-                        ["foreground"],
-                        timeout,
-                        case=case,
+                with UserSenseEnv(case, activities) as env:
+                    session = AgentSession(env, case["profile"])
+                    asyncio.run(
+                        run_agent(session, [sys.executable, "-c", script], timeout)
                     )
-                )
             self.assertEqual(raised.exception.code, code)
 
 
