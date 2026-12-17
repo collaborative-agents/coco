@@ -35,6 +35,7 @@ def reviewed_cards(windows, annotations):
     for root, anchors in groups.items():
         first = windows[root]
         tasks = []
+        preferences = {}
         for key in anchors:
             review = reviews[key]
             approved = [t for t in review["tasks"] if t not in review["tasks_no"]]
@@ -43,13 +44,24 @@ def reviewed_cards(windows, annotations):
             if not approved:
                 raise ValueError(f"No approved goal at {key}")
             tasks.extend(approved)
+            # Linked windows share credit but can have different delivery preferences.
+            delivery = review.get("delivery") or {}
+            preferences[key] = {
+                "urgency": review.get("urgency_choice") or windows[key].get("urgency"),
+                "condition": delivery.get("annotator"),
+                "wanted_at_s": delivery.get("wanted_at_s"),
+                "rule_at_s": delivery.get("rule_at_s"),
+                "wanted_edited": delivery.get("wanted_edited"),
+                "proactivity": delivery.get("proactivity"),
+            }
         cards.append(
             {
                 "card": len(cards) + 1,
                 "anchors": anchors,
                 "workflow": first["workflow_id"],
                 "issue": first["issue"],
-                "urgency": reviews[root]["urgency_choice"],
+                "urgency": preferences[root]["urgency"],
+                "delivery_by_anchor": preferences,
                 "candidates": list(dict.fromkeys(tasks)),
                 "recurrence": first["again_because"],
                 "source": "human_annotations.json",

@@ -42,7 +42,7 @@ The model receives exactly the fields of `JudgeInput` on each offer.
 
 - `offer` contains one intervention expressed as task strings.
 - `activity` includes the current window and up to nine previous windows. Each contains elapsed time and a recorded observation (the window’s observation text when available, otherwise foreground activity). Agent summaries are labeled separately. Recent offers include their binary responses.
-- `cards` contains the day’s [private catalog](src/usersense/data/opportunities.py), including anchor IDs, approved candidates, issue, recurrence and any applicable rubric. Desktop rubrics can specify `must_match`, `acceptable_examples`, `near_misses` and constraints activated by `from_window_id` until `until_window_id` (exclusive). Future activity, inactive constraints and raw reviewer notes are withheld. A later anchor can identify the goal without establishing its timing.
+- `cards` contains the day’s [private catalog](src/usersense/data/opportunities.py), including anchor IDs, approved candidates, issue, recurrence, annotated urgency and any applicable rubric. For human cards the latest observed anchor supplies the participant’s delivery condition, preferred and rule-generated times in session seconds, edit flag and workflow proactivity. Desktop rubrics can specify `must_match`, `acceptable_examples`, `near_misses` and constraints activated by `from_window_id` until `until_window_id` (exclusive). Future activity, inactive constraints and raw reviewer notes are withheld. A later anchor can identify the goal without establishing its timing.
 - `credited_cards` lists the day’s previously accepted cards, including those outside the recent history.
 
 The judge returns a reward, card and candidate numbers, timing exception, evidence IDs and private reason. Invalid replies are retried. The verifier checks references and reward consistency against the same context without model calls. Only the binary response is delivered to the agent. Silence and empty catalogs need no inference.
@@ -51,8 +51,10 @@ The judge returns a reward, card and candidate numbers, timing exception, eviden
 | --- | ---: | --- |
 | Silence | 0 | None |
 | First eligible match | +1 | Accept |
-| Repeated or deferred offer | −0.5 | Reject |
+| Repeated, deferred or clearly mistimed offer | −0.5 | Reject |
 | Unmatched, resolved or declined offer | −1 | Reject |
+
+A first eligible offer can earn +1 in a later window. Neither `can_wait` nor a difference from the preferred timestamp establishes an interruption. A `mistimed` verdict requires a delivery preference and a citation to the current observation. The judge assesses whether that activity actually conflicts with the preference. A mistimed rejection leaves the card open. A separate `deferred` verdict covers an outstanding explicit request to wait.
 
 The report includes total reward, reward per original recorded hour, coverage, acceptance rate and accepted timing offsets. Workflow identity is scored separately where references exist. An incomplete replay or output failure has no official total.
 

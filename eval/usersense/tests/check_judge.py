@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from usersense.data.opportunities import build_cards
+from usersense.data.opportunities import build_cards, reviewed_cards
 from usersense.data.trajectory import prepare
 from usersense.metrics.judge import JudgeCard, Judgment
 from usersense.metrics.proactive_support import SupportEvaluator
@@ -43,6 +43,122 @@ class JudgeTest(unittest.TestCase):
             for e in events
         ]
         self.evaluator = SupportEvaluator(self.case)
+
+    def test_linked_reviews_use_latest_observed_preference(self):
+        windows = {
+            key: {
+                "session_id": "s",
+                "final_need_support": "yes",
+                "workflow_id": "w",
+                "issue": "Backup",
+                "again_because": None,
+                "urgency": "now",
+            }
+            for key in ["guide", "call"]
+        }
+        first = {
+            "done": True,
+            "worth_raising": "yes",
+            "tasks": ["Draft notes"],
+            "tasks_no": [],
+            "urgency_choice": "can_wait",
+            "delivery": {
+                "annotator": "At the next work switch",
+                "labeler": "hidden default",
+                "wanted_at_s": 3.5,
+                "rule_at_s": 3.0,
+                "wanted_edited": True,
+                "proactivity": "medium",
+            },
+        }
+        second = {
+            **first,
+            "same_raising_as": "guide",
+            "urgency_choice": "now",
+            "delivery": {"annotator": "Now", "wanted_at_s": 5.0},
+        }
+        (card,) = reviewed_cards(
+            windows, {"session": "s", "windows": {"guide": first, "call": second}}
+        )
+        before = JudgeCard.from_card(card, {})
+        self.assertIsNone(before.preferred_delivery)
+        self.assertIsNone(before.urgency)
+        current = JudgeCard.from_card(card, {"guide": "first"})
+        self.assertEqual(current.urgency, "can_wait")
+        self.assertEqual(
+            current.preferred_delivery.model_dump(),
+            {
+                "anchor": "guide",
+                "condition": "At the next work switch",
+                "wanted_at_s": 3.5,
+                "rule_at_s": 3.0,
+                "wanted_edited": True,
+                "proactivity": "medium",
+            },
+        )
+        later = JudgeCard.from_card(card, {"guide": "first", "call": "second"})
+        self.assertEqual(later.urgency, "now")
+        self.assertEqual(later.preferred_delivery.wanted_at_s, 5.0)
+
+    def test_mistimed_then_accepted_at_later_transition(self):
+        self.cards[0]["delivery_by_anchor"] = {
+            "guide": {
+                "urgency": "can_wait",
+                "condition": "At the next work switch",
+                "wanted_at_s": 2.5,
+                "wanted_edited": False,
+            }
+        }
+        self.case["windows"][0]["observation"] = "Still typing in the same document"
+        self.case["windows"][1]["observation"] = "Switches to the calendar"
+        early = response(
+            reward=-0.5,
+            exception="mistimed",
+            evidence_ids=[self.offers[0]["trigger_id"]],
+            reason="Requested a work switch and still editing continuously",
+        )
+        with patch(
+            "usersense.metrics.judge.complete", side_effect=[early, response()]
+        ) as complete:
+            rows = [self.evaluator.evaluate(p) for p in self.offers]
+            second = json.loads(complete.call_args_list[1].args[3][1]["content"])
+            self.assertEqual(
+                second["cards"][0]["preferred_delivery"]["wanted_at_s"], 2.5
+            )
+            self.assertEqual(second["cards"][0]["urgency"], "can_wait")
+            self.assertEqual(second["credited_cards"], [])
+            self.assertEqual([r["feedback"] for r in rows], ["Reject", "Accept"])
+            self.assertEqual([r["outcome"] for r in rows], ["mistimed", "accepted"])
+            self.assertEqual(grade(self.case, rows)[0]["reward"], 0.5)
+            self.assertEqual(complete.call_count, 2)
+        rows[0]["match"]["evidence_ids"] = []
+        with self.assertRaisesRegex(ValueError, "current observation"):
+            grade(self.case, rows)
+
+    def test_urgency_or_default_timestamp_alone_cannot_penalize(self):
+        for urgency in ["now", "can_wait"]:
+            with self.subTest(urgency=urgency):
+                evaluator = SupportEvaluator(self.case)
+                self.cards[0]["delivery_by_anchor"] = {
+                    "guide": {
+                        "urgency": urgency,
+                        "wanted_at_s": 2.0,
+                        "wanted_edited": False,
+                    }
+                }
+                evaluator.evaluate({**self.offers[0], "support": []})
+                late = response(
+                    reward=-0.5,
+                    exception="mistimed",
+                    evidence_ids=[self.offers[1]["trigger_id"]],
+                )
+                with patch(
+                    "usersense.metrics.judge.complete", side_effect=[late, response()]
+                ) as complete:
+                    row = evaluator.evaluate(self.offers[1])
+                    self.assertEqual(complete.call_count, 2)
+                    self.assertEqual(row["reward"], 1)
+                    self.assertEqual(row["feedback"], "Accept")
 
     def test_rubric_and_causal_context(self):
         with tempfile.TemporaryDirectory() as directory:

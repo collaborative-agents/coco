@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from usersense.inference import complete
+from usersense.models.base import Urgency
 from usersense.prompts.proactive_support import RETRY_PROMPT, SYSTEM_PROMPT
 
 Timing = Literal["resolved", "declined", "deferred"]
@@ -38,6 +39,17 @@ class Rubric(BaseModel):
     active_constraints: list[ActiveConstraint] = []
 
 
+class DeliveryPreference(BaseModel):
+    """Participant preference at the most recently observed anchor."""
+
+    anchor: str
+    condition: str | None = None
+    wanted_at_s: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    rule_at_s: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    wanted_edited: bool | None = None
+    proactivity: str | None = None
+
+
 class JudgeCard(BaseModel):
     """Only preference definitions and already active constraints cross this boundary."""
 
@@ -46,6 +58,8 @@ class JudgeCard(BaseModel):
     issue: str | None
     candidates: list[str] = Field(min_length=1)
     recurrence: str | None
+    urgency: Urgency | None = None
+    preferred_delivery: DeliveryPreference | None = None
     rubric: Rubric | None = None
 
     @classmethod
@@ -71,8 +85,23 @@ class JudgeCard(BaseModel):
                 near_misses=rubric.get("near_misses", []),
                 active_constraints=active,
             )
+        urgency = card.get("urgency")
+        delivery = None
+        preferences = card.get("delivery_by_anchor", {})
+        if preferences:
+            # The catalog identifies future goals, but their reviews must not
+            # change how an earlier offer is timed.
+            urgency = None
+            for anchor in reversed(card["anchors"]):
+                if anchor in observed and anchor in preferences:
+                    preference = preferences[anchor]
+                    urgency = preference.get("urgency")
+                    delivery = DeliveryPreference(anchor=anchor, **preference)
+                    break
         return cls(
             card=card["card"],
+            urgency=urgency,
+            preferred_delivery=delivery,
             anchors=card["anchors"],
             issue=card.get("issue"),
             candidates=card["candidates"],
@@ -96,7 +125,7 @@ class Judgment(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
     card: int | None
     candidate: int | None
-    exception: Timing | None
+    exception: Literal[Timing, "mistimed"] | None
     reward: float
     evidence_ids: list[str]
     reason: str = Field(min_length=1)
@@ -112,6 +141,21 @@ class Judgment(BaseModel):
             card = request.cards[self.card - 1]
             if not self.candidate or not 1 <= self.candidate <= len(card.candidates):
                 raise ValueError("Unknown candidate number")
+            if self.exception == "mistimed":
+                if self.card in request.credited_cards:
+                    raise ValueError(
+                        "A credited offer is a repeat, not a timing conflict"
+                    )
+                preference = card.preferred_delivery
+                if not preference or not (
+                    preference.condition
+                    or (preference.wanted_edited and preference.wanted_at_s is not None)
+                ):
+                    raise ValueError("Urgency alone cannot establish a timing conflict")
+                if request.activity[-1].trigger_id not in self.evidence_ids:
+                    raise ValueError(
+                        "Cite the current observation for a timing conflict"
+                    )
             rules = card.rubric.active_constraints if card.rubric else []
             available.update(rule.trigger_id for rule in rules)
             terminal = [r for r in rules if r.kind in ("resolved", "declined")]
@@ -138,7 +182,7 @@ class Judgment(BaseModel):
     def expected_reward(self, credited_cards):
         if self.card is None or self.exception in ("resolved", "declined"):
             return -1
-        if self.exception == "deferred" or self.card in credited_cards:
+        if self.exception in ("deferred", "mistimed") or self.card in credited_cards:
             return -0.5
         return 1
 
