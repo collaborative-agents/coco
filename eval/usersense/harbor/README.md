@@ -22,7 +22,7 @@ Copy [example.toml](example.toml) into `eval/usersense/harbor/local/my-run.toml`
 
 - Set `data` to the parent directory of `persona`. Omit `day` to include all days. For an excerpt use one-based `start_window` and `count`.
 - SQLite runs one session with the `baseline`, `selective` or `evidence` policy. Other adapters include `quiet`, `sqlite-freehand` and `coco`. Coco uses the repository virtual environment.
-- The judge defaults to the agent’s inference settings. To change it, define a separate `[task_judge]` table with `endpoint`, `model` and optionally `api_key_env`. Use an OpenAI-compatible base URL ending in `/v1` for providers serving `/v1/chat/completions`. The replay container must be able to reach the judge. Model runs send observations to the agent provider and private rubric content to the judge provider. Use approved providers for the recording.
+- Every agent except `quiet` requires a separate `[task_judge]` table with `endpoint`, `model` and optionally `api_key_env`. The example selects GPT-6 Sol for grading and GPT-6 Luna for the agent. Use an OpenAI-compatible base URL ending in `/v1` for providers serving `/v1/chat/completions`. The replay container must be able to reach the judge. Model runs send observations to the agent provider and private rubric content to the judge provider. Use approved providers for the recording.
 - To reuse prepared events across policies, pass `--reuse-task PATH_TO_PREVIOUS_TASK`. The builder checks the case and event digest. Each trial starts with fresh agent memory.
 
 ## Review the implementation

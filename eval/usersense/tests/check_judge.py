@@ -45,6 +45,11 @@ class JudgeTest(unittest.TestCase):
         ]
         self.evaluator = SupportEvaluator(self.case)
 
+    def test_configured_judge_requires_model(self):
+        for config in ({"endpoint": "stub"}, {"endpoint": "stub", "model": " "}):
+            with self.assertRaisesRegex(ValueError, "requires a model"):
+                prepare(SUBJECT, "day-1", task_judge=config)
+
     def test_linked_reviews_use_latest_observed_preference(self):
         windows = {
             key: {

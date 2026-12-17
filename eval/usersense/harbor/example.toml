@@ -13,5 +13,7 @@ model = "openai/openai/gpt-6-luna"
 endpoint = "https://inference-api.nvidia.com/v1"
 api_key_env = "NV_INFERENCE_API_KEY"
 
-# The judge defaults to inference. Override it with a separate [task_judge]
-# table containing model, endpoint and optionally api_key_env.
+[task_judge]
+model = "openai/openai/gpt-6-sol"
+endpoint = "https://inference-api.nvidia.com/v1"
+api_key_env = "NV_INFERENCE_API_KEY"

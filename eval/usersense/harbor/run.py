@@ -70,8 +70,10 @@ def main():
         return value
 
     inference = config.get("inference", {})
-    judge = config.get("task_judge", inference)
+    judge = config.get("task_judge", {})
     if agent != "quiet":
+        if not isinstance(judge.get("model"), str) or not judge["model"].strip():
+            parser.error("Set model in the [task_judge] table")
         for settings in (inference, judge):
             if (
                 not settings.get("model")

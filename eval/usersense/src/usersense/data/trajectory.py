@@ -262,6 +262,10 @@ def prepare(
         reviewed_intervals,
     )
 
+    if task_judge is not None:
+        model = task_judge.get("model")
+        if not isinstance(model, str) or not model.strip():
+            raise ValueError("A configured task judge requires a model")
     if start_window < 1 or (count is not None and count < 1) or not 0 < fraction <= 1:
         raise ValueError("Invalid window selection")
     if not day and (count is not None or start_window != 1):
