@@ -74,7 +74,8 @@ Every window counts. The [proactive support judge](src/usersense/metrics/judge.p
 The model receives exactly the fields of `JudgeInput` on each offer.
 
 - `offer` contains one intervention expressed as task strings.
-- `activity` includes the current window and up to nine previous windows. Each contains elapsed time and a recorded observation (the window’s observation text when available, otherwise foreground activity). Agent summaries are labeled separately. Recent offers include their binary responses.
+- `activity` includes the current window and up to nine previous windows. Each contains elapsed time and a recorded observation (the window’s observation text when available, otherwise foreground activity). Agent summaries are labeled separately. The last entry identifies the current day.
+- `interaction_history` includes every earlier graded offer since reset, across days. Each entry records the day, trigger ID, elapsed time, tasks, matched card when applicable, outcome, reward, binary feedback and private judge reason. A rejection alone does not establish a user decline or consume credit.
 - `cards` contains the day’s [private catalog](src/usersense/data/opportunities.py), including anchor IDs, approved candidates, issue, recurrence, annotated urgency and any applicable rubric. For human cards the latest observed anchor supplies the participant’s delivery condition, preferred and rule-generated times in session seconds, edit flag and workflow proactivity. Desktop rubrics can specify `must_match`, `acceptable_examples`, `near_misses` and constraints activated by `from_window_id` until `until_window_id` (exclusive). Future activity, inactive constraints and raw reviewer notes are withheld. A later anchor can identify the goal without establishing its timing.
 - `credited_cards` lists the day’s previously accepted cards, including those outside the recent history.
 

@@ -13,12 +13,25 @@ Timing = Literal["resolved", "declined", "deferred"]
 
 
 class Activity(BaseModel):
+    day: str
     trigger_id: str
     end_ns: int
     observation: str | dict
     agent_summary: str | None = None
-    prior_offer: list[str] | None = None
-    feedback: Literal["Accept", "Reject"] | None = None
+
+
+class Interaction(BaseModel):
+    """One verified offer, retained across day boundaries until reset."""
+
+    day: str
+    trigger_id: str
+    end_ns: int
+    offer: list[str]
+    matched_card: int | None
+    outcome: Literal["accepted", "repeat", "unmatched", "mistimed", Timing]
+    reward: float
+    feedback: Literal["Accept", "Reject"]
+    reason: str
 
 
 class ActiveConstraint(BaseModel):
@@ -115,6 +128,7 @@ class JudgeInput(BaseModel):
 
     offer: list[str] = Field(min_length=1)
     activity: list[Activity] = Field(min_length=1, max_length=10)
+    interaction_history: list[Interaction]
     cards: list[JudgeCard]
     credited_cards: list[int]
 

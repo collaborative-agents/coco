@@ -4,6 +4,7 @@ from collections import Counter, deque
 
 from usersense.metrics.judge import (
     Activity,
+    Interaction,
     JudgeCard,
     JudgeInput,
     Judgment,
@@ -17,7 +18,8 @@ class SupportEvaluator:
     def __init__(self, case):
         self.case = case
         self.judge = ProactiveSupportJudge(case.get("task_judge"))
-        self.history = deque(maxlen=9)
+        self.activity_history = deque(maxlen=9)
+        self.interaction_history: list[Interaction] = []
         self.raised = {day: set() for day in case["days"]}
         self.observed = {day: {} for day in case["days"]}
         self.index = 0
@@ -31,6 +33,7 @@ class SupportEvaluator:
             raise ValueError("Prediction out of order")
         day = event["day"]
         current = Activity(
+            day=day,
             trigger_id=tid,
             end_ns=event["payload"]["end_ns"],
             observation=point["observation"],
@@ -46,7 +49,8 @@ class SupportEvaluator:
             observed = {**self.observed[day], key: tid}
             request = JudgeInput(
                 offer=prediction["support"][0]["tasks"],
-                activity=[*self.history, current],
+                activity=[*self.activity_history, current],
+                interaction_history=self.interaction_history,
                 cards=[
                     JudgeCard.from_card(c, observed)
                     for c in self.case["days"][day]["cards"]
@@ -68,14 +72,23 @@ class SupportEvaluator:
             )
             if usage is not None:
                 row["judge_usage"] = usage
-            # Keep the current request immutable for audit and retries.
-            current = current.model_copy(
-                update={"prior_offer": request.offer, "feedback": row["feedback"]}
+            self.interaction_history.append(
+                Interaction(
+                    day=day,
+                    trigger_id=tid,
+                    end_ns=current.end_ns,
+                    offer=request.offer,
+                    matched_card=verdict.card,
+                    outcome=verdict.outcome,
+                    reward=verdict.reward,
+                    feedback=row["feedback"],
+                    reason=verdict.reason,
+                )
             )
             if verdict.reward == 1:
                 self.raised[day].add(verdict.card)
         self.observed[day][key] = tid
-        self.history.append(current)
+        self.activity_history.append(current)
         self.index += 1
         return row
 

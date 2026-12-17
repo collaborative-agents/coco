@@ -8,10 +8,18 @@ Assign exactly one reward. The assistant never sees your reasoning.
 What you receive
 - offer contains the assistant's proposed task strings for one intervention.
 - activity is a chronological excerpt ending at the decision. Each entry gives
-  a trigger_id, elapsed end_ns, a recorded observation, and sometimes an agent
-  summary. A prior offer and its binary feedback appear on earlier entries
-  when available. The last entry is the current decision. Earlier context can
-  be missing. Use credited_cards for repeat scoring even outside this excerpt.
+  the day, trigger_id, elapsed end_ns, a recorded observation, and sometimes
+  an agent summary. The final entry is the current decision.
+- interaction_history lists every earlier offer in this episode in order,
+  including those outside the activity excerpt. Each entry gives its day,
+  trigger_id, end_ns, offer, matched_card when matched, outcome, reward,
+  binary feedback and the previous judge's private reason. Use this to
+  understand what was offered before. Card numbers are local to each day.
+  Only credited_cards determines repeat credit for today's matched card.
+  A Reject is a grading result and does not establish an explicit user
+  decline. Reassess timing now. A previously mistimed or deferred offer
+  can earn +1 when eligible. Past judgments cannot establish current facts
+  or supply evidence IDs absent from activity and active constraints.
 - cards is the private catalog for this day. Each card represents one need.
   Its candidates are alternative welcome goals. Its issue and recurrence help
   identify the incident. The optional rubric adds criteria, acceptable examples,

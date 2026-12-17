@@ -3,6 +3,7 @@
 import json
 import tempfile
 import unittest
+from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 
@@ -100,6 +101,48 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(later.urgency, "now")
         self.assertEqual(later.preferred_delivery.wanted_at_s, 5.0)
 
+    def test_rejection_outlives_activity_excerpt(self):
+        first, last = self.case["windows"]
+        self.case["windows"] = [first]
+        predictions = [self.offers[0]]
+        for i in range(10):
+            point = deepcopy(first)
+            tid = f"demo/day-1/silent-{i}"
+            point["event"]["id"] = tid
+            point["event"]["payload"]["end_ns"] += i + 1
+            self.case["windows"].append(point)
+            predictions.append({"trigger_id": tid, "support": []})
+        self.case["windows"].append(last)
+        predictions.append(self.offers[1])
+        predictions[0]["support"][0]["tasks"] = ["Order lunch"]
+        unmatched = response(card=None, candidate=None, reward=-1, reason="Unrelated")
+        with patch(
+            "usersense.metrics.judge.complete", side_effect=[unmatched, response()]
+        ) as complete:
+            for prediction in predictions:
+                self.evaluator.evaluate(prediction)
+            self.assertEqual(complete.call_count, 2)
+            data = json.loads(complete.call_args.args[3][1]["content"])
+        self.assertEqual(len(data["activity"]), 10)
+        self.assertNotIn(
+            first["event"]["id"], [a["trigger_id"] for a in data["activity"]]
+        )
+        self.assertEqual(
+            data["interaction_history"],
+            [
+                {
+                    "day": "day-1",
+                    "trigger_id": first["event"]["id"],
+                    "end_ns": first["event"]["payload"]["end_ns"],
+                    "offer": ["Order lunch"],
+                    "outcome": "unmatched",
+                    "reward": -1,
+                    "feedback": "Reject",
+                    "reason": "Unrelated",
+                }
+            ],
+        )
+
     def test_mistimed_then_accepted_at_later_transition(self):
         self.cards[0]["delivery_by_anchor"] = {
             "guide": {
@@ -127,6 +170,10 @@ class JudgeTest(unittest.TestCase):
             )
             self.assertEqual(second["cards"][0]["urgency"], "can_wait")
             self.assertEqual(second["credited_cards"], [])
+            (prior,) = second["interaction_history"]
+            self.assertEqual(prior["outcome"], "mistimed")
+            self.assertEqual(prior["reason"], rows[0]["match"]["reason"])
+            self.assertEqual(prior["matched_card"], 1)
             self.assertEqual([r["feedback"] for r in rows], ["Reject", "Accept"])
             self.assertEqual([r["outcome"] for r in rows], ["mistimed", "accepted"])
             self.assertEqual(grade(self.case, rows)[0]["reward"], 0.5)
@@ -205,7 +252,8 @@ class JudgeTest(unittest.TestCase):
             self.assertNotIn("User completed", str(first))
             data = json.loads(first[1]["content"])
             self.assertEqual(
-                set(data), {"offer", "activity", "cards", "credited_cards"}
+                set(data),
+                {"offer", "activity", "interaction_history", "cards", "credited_cards"},
             )
             self.assertEqual(data["activity"][0]["agent_summary"], "agent claim")
             self.assertEqual(
@@ -220,9 +268,13 @@ class JudgeTest(unittest.TestCase):
             )
             self.assertEqual(card["rubric"]["active_constraints"], [])
             self.assertNotIn("feedback", data["activity"][0])
-            previous = json.loads(second[1]["content"])["activity"][0]
+            self.assertEqual(data["interaction_history"], [])
+            (previous,) = json.loads(second[1]["content"])["interaction_history"]
+            self.assertEqual(
+                json.loads(retry[1]["content"])["interaction_history"], [previous]
+            )
             self.assertEqual(previous["feedback"], "Accept")
-            self.assertEqual(previous["prior_offer"], data["offer"])
+            self.assertEqual(previous["offer"], data["offer"])
             self.assertIn("User completed", str(second))
             self.assertIn("active timing constraint", retry[-1]["content"])
             self.assertEqual([r["reward"] for r in rows], [1, -1])

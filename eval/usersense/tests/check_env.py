@@ -61,6 +61,7 @@ class EnvironmentTest(unittest.TestCase):
                 request = call.call_args.args[0]
                 self.assertEqual(len(request.activity), 1)
                 self.assertEqual(request.credited_cards, [])
+                self.assertEqual(request.interaction_history, [])
                 obs, reward, terminated, truncated, _ = env.step(OFFER)
                 self.assertEqual((reward, terminated, truncated), (-0.5, True, False))
                 self.assertEqual(obs, {"activity": None, "feedback": "Reject"})

@@ -160,6 +160,15 @@ class SupportTest(unittest.TestCase):
                     self.assertEqual(batch["events"][1], events[i + 1])
             rewards, report = env.evaluate_task_performance()
             self.assertEqual(call.call_count, 3)
+            requests = [c.args[0] for c in call.call_args_list]
+            self.assertEqual([len(r.interaction_history) for r in requests], [0, 1, 2])
+            today = requests[-1]
+            self.assertEqual(today.credited_cards, [])
+            self.assertEqual(today.activity[-1].day, "day-2")
+            self.assertEqual(
+                [(i.day, i.outcome) for i in today.interaction_history],
+                [("day-1", "accepted"), ("day-1", "repeat")],
+            )
         self.assertEqual(rewards["reward"], 1.5)
         self.assertEqual(rewards["coverage"], 1)
         self.assertEqual(
