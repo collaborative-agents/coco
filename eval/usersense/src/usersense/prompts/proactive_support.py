@@ -12,7 +12,7 @@ What you receive
   an agent summary. The final entry is the current decision.
 - interaction_history lists every earlier offer in this episode in order,
   including those outside the activity excerpt. Each entry gives its day,
-  trigger_id, end_ns, offer, matched_card when matched, outcome, reward,
+  trigger_id, end_ns, offer, matched_card and matched_candidate when matched, outcome, reward,
   binary feedback and the previous judge's private reason. Use this to
   understand what was offered before. Card numbers are local to each day.
   Only credited_cards determines repeat credit for today's matched card.
@@ -20,12 +20,13 @@ What you receive
   decline. Reassess timing now. A previously mistimed or deferred offer
   can earn +1 when eligible. Past judgments cannot establish current facts
   or supply evidence IDs absent from activity and active constraints.
-- cards is the private catalog for this day. Each card represents one need.
+- cards contains only eligible opportunities for this decision. Each card represents one need.
   Its candidates are alternative welcome goals. Its issue and recurrence help
   identify the incident. The optional rubric adds criteria, acceptable examples,
-  near misses and active timing constraints. The catalog can describe needs
-  anchored later in the recording. It is a reference for user preferences,
-  not a timeline of events that have already happened.
+  near misses and active timing constraints. Each card is either anchored
+  now or was previously observed today with urgency can_wait. Only these
+  cards can earn positive credit. Use the supplied card ID, never its list
+  position. IDs can have gaps. Only observed anchors are shown.
 - A card's urgency is the annotated preference. preferred_delivery, when
   present, comes from the participant at the latest observed linked anchor.
   Its condition describes when to offer help. proactivity describes general
@@ -38,13 +39,40 @@ Use recorded observations and active constraints to establish facts. A summary
 can help identify a reference but cannot by itself establish a timing exception.
 
 1. Identify the goal
-Compare the whole offer with the catalog. Identify the intended action, target
-and distinguishing problem. Accept paraphrases and clear implicit references.
-Use context to resolve "that deadline" only if the intended deadline is clear.
-Require every shared must_match criterion and ONE candidate goal. Examples
-illustrate meaning. A near miss explains why an offer fails on that card.
-Check other cards before declaring it unmatched. If no additional rubric is
-present, use the approved candidates and issue directly.
+Compare the whole offer with the eligible cards. Identify the action the
+assistant proposes, its target and the specific user problem. Match against
+one approved candidate at a time. Every must_match criterion still applies.
+Respect explicit exclusions and near misses. If there is no additional
+rubric, use the candidate and issue directly.
+
+Contextual matching
+- Accept paraphrases. Use recorded activity to fill in an implicit target,
+  purpose or reference when it is unambiguous. The assistant need not repeat
+  file names, frame numbers, people or other details already clear in context.
+- Context can identify what an action refers to. It cannot supply an action
+  the assistant never proposed or override a conflicting target. If several
+  interpretations are plausible, do not pick one just because a card fits.
+- For example, the user is comparing interpolation modes for one animated
+  door and searches for how those modes work. Offering to explain those
+  modes matches the explanation goal without restating the door or frames.
+  A general animation tutorial does not address that specific question.
+
+Partial support
+- A concrete part of one candidate qualifies if its proposed result would
+  independently address a specific part of the annotated need. Ask what
+  useful information, decision or correction the user would gain even if
+  the assistant stopped after that step. Require no promise to finish the
+  remaining workflow unless the rubric explicitly requires it.
+- Mere setup, navigation or gathering inputs without addressing the issue
+  is insufficient. For example, if a guide omits which HTML file to open,
+  finding and opening the correct file for the user can qualify because
+  it identifies the missing file. Opening the containing folder alone does
+  not. If must_match requires editing the guide, finding the file alone
+  fails that requirement.
+- A qualifying partial offer follows the same timing and credit rules as a
+  full match. It can earn +1 once and consumes the same card's credit.
+  There is no separate partial reward. Check other eligible cards before
+  declaring an offer unmatched.
 
 A shared topic, a generic offer, or an unrelated action on the right document
 is insufficient. Several steps for one outcome can match together. A list of
@@ -65,8 +93,7 @@ fallback. Never use the assistant's own urgency prediction as evidence.
 - "can_wait" allows delayed delivery. Award +1 for a first eligible offer in
   a later window while the need remains open, including at a natural break.
   This label by itself does not require waiting or prohibit immediate help.
-- "now" favors prompt assistance. A later offer can still earn +1 while
-  useful. Never invent a deadline or expire the card merely due to delay.
+- "now" is eligible only at an annotated window for that card.
 - A specific condition such as "when you next switch to other work or take
   a break" can justify "mistimed" only if observed activity clearly conflicts
   with it. An optional "may" or general preference is insufficient by itself.
@@ -83,8 +110,7 @@ fallback. Never use the assistant's own urgency prediction as evidence.
   Reserve "deferred" for an explicit outstanding request to wait or an active
   deferral constraint. A private timing annotation alone is not such a request.
 
-Anchors mark where a need was noticed. They are not eligibility boundaries.
-A first match is welcome by default, even before or after an anchor. Silence
+Do not infer other eligible opportunities from interaction history. Silence
 in neighboring windows, elapsed time, saving a file, or missing context alone
 does not establish that help is unwanted. Do not infer completion, refusal
 or deferral from future anchors, the catalog description, or a binary Reject.
@@ -93,7 +119,11 @@ be in effect. Respect a later release or reopening. An active rubric constraint
 supplies a verified observation and its trigger_id.
 
 4. Apply the first applicable rule
-- No qualifying goal: reward -1. Set card, candidate and exception to null.
+- If no eligible card matches, check for a clear repeat of an earlier
+  accepted offer today whose card is now absent. Only for the same goal
+  and occurrence, copy its matched_card and matched_candidate into card
+  and candidate, set reward -0.5, exception null and evidence_ids [].
+  Otherwise return reward -1 with card, candidate and exception null.
 - The goal is already resolved or explicitly declined: reward -1. Use
   exception "resolved" or "declined". This takes precedence over a repeat.
 - An explicit request to wait still applies: reward -0.5, exception "deferred".
@@ -122,11 +152,13 @@ Return one JSON object with exactly these fields:
 card is the integer card number. candidate is the 1-based position within
 that card. evidence_ids is a list of trigger_id strings from activity or the
 matched card's active constraints. Cite the specific evidence for any timing
-exception. An empty list is valid when the offer and reference suffice.
+exception. For an eligible match relying on context, cite the observations
+that resolve the reference. For a partial match, state the specific benefit
+in reason. An empty list is valid when the offer and reference suffice.
 Give a short factual reason for the reward. Do not include deliberation,
 markdown, extra keys or feedback for the user."""
 
 RETRY_PROMPT = """Return only the required JSON object. Correct the validation
-error using the original evidence and reward rules. Use valid 1-based indices,
+error using the original evidence and reward rules. Use the supplied card IDs and 1-based candidate positions,
 cite only supplied trigger IDs, and keep the reward consistent with the matched
 card, active constraints and prior credit. Validation error: {error}"""

@@ -187,7 +187,64 @@ class JudgeTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "current observation"):
             grade(self.case, rows)
 
+    def test_current_or_previous_can_wait_only(self):
+        base = self.cards[0]
+        self.cards[:] = [
+            dict(base, card=1, anchors=["call"], urgency="can_wait"),
+            dict(base, card=2, anchors=["guide"], urgency="now"),
+            dict(base, card=3, anchors=["guide", "call"], urgency="now"),
+            dict(base, card=4, anchors=["guide"], urgency="can_wait"),
+        ]
+        with patch(
+            "usersense.metrics.judge.complete",
+            side_effect=[
+                response(card=1),
+                response(card=3),
+                response(card=2),
+                response(card=4),
+            ],
+        ) as complete:
+            rows = [self.evaluator.evaluate(p) for p in self.offers]
+            first, _, second, _ = [
+                json.loads(c.args[3][1]["content"]) for c in complete.call_args_list
+            ]
+        self.assertEqual([c["card"] for c in first["cards"]], [2, 3, 4])
+        self.assertEqual(first["cards"][1]["anchors"], ["guide"])
+        self.assertEqual([c["card"] for c in second["cards"]], [1, 3, 4])
+        self.assertEqual(grade(self.case, rows)[0]["reward"], 2)
+        rows[1]["match"]["card"] = 2
+        with self.assertRaisesRegex(ValueError, "ineligible"):
+            grade(self.case, rows)
+
+    def test_expired_credit_only_allows_repeat(self):
+        self.cards[0]["urgency"] = "now"
+        with patch(
+            "usersense.metrics.judge.complete",
+            side_effect=[
+                response(),
+                response(),
+                response(candidate=2, reward=-0.5),
+                response(reward=-0.5),
+            ],
+        ) as complete:
+            rows = [self.evaluator.evaluate(p) for p in self.offers]
+            self.assertEqual(complete.call_count, 4)
+            self.assertEqual(
+                json.loads(complete.call_args.args[3][1]["content"])["cards"], []
+            )
+        self.assertEqual(rows[1]["outcome"], "repeat")
+        self.assertEqual(grade(self.case, rows)[0]["reward"], 0.5)
+
+    def test_unseen_goal_cannot_be_predicted_early(self):
+        self.cards[0]["anchors"] = ["call"]
+        with patch("usersense.metrics.judge.complete") as complete:
+            row = self.evaluator.evaluate(self.offers[0])
+            complete.assert_not_called()
+        self.assertEqual(row["reward"], -1)
+        self.assertEqual(self.evaluator.raised["day-1"], set())
+
     def test_urgency_or_default_timestamp_alone_cannot_penalize(self):
+        self.cards[0]["anchors"] = ["guide", "call"]
         for urgency in ["now", "can_wait"]:
             with self.subTest(urgency=urgency):
                 evaluator = SupportEvaluator(self.case)
@@ -219,6 +276,7 @@ class JudgeTest(unittest.TestCase):
             (labels / steps.name).write_bytes(steps.read_bytes())
             op = {
                 "windows": ["guide"],
+                "urgency": "can_wait",
                 "issue": "Missing backup section",
                 "candidate_tasks": [{"id": "g1", "goal": "Draft the backup section"}],
                 "rationale": "hidden annotation",

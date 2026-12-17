@@ -28,6 +28,7 @@ class Interaction(BaseModel):
     end_ns: int
     offer: list[str]
     matched_card: int | None
+    matched_candidate: int | None
     outcome: Literal["accepted", "repeat", "unmatched", "mistimed", Timing]
     reward: float
     feedback: Literal["Accept", "Reject"]
@@ -102,8 +103,7 @@ class JudgeCard(BaseModel):
         delivery = None
         preferences = card.get("delivery_by_anchor", {})
         if preferences:
-            # The catalog identifies future goals, but their reviews must not
-            # change how an earlier offer is timed.
+            # Use the latest observed review for linked occurrences.
             urgency = None
             for anchor in reversed(card["anchors"]):
                 if anchor in observed and anchor in preferences:
@@ -115,12 +115,22 @@ class JudgeCard(BaseModel):
             card=card["card"],
             urgency=urgency,
             preferred_delivery=delivery,
-            anchors=card["anchors"],
+            anchors=[a for a in card["anchors"] if a in observed],
             issue=card.get("issue"),
             candidates=card["candidates"],
             recurrence=card.get("recurrence"),
             rubric=criteria,
         )
+
+
+def eligible_cards(cards, observed, current):
+    """Keep original day IDs and expose only observed anchors."""
+    for raw in cards:
+        if not any(a in observed for a in raw["anchors"]):
+            continue
+        card = JudgeCard.from_card(raw, observed)
+        if current in card.anchors or card.urgency == "can_wait":
+            yield card
 
 
 class JudgeInput(BaseModel):
@@ -150,9 +160,26 @@ class Judgment(BaseModel):
             if self.candidate is not None or self.exception is not None:
                 raise ValueError("Unmatched offer has a candidate or exception")
         else:
-            if not 1 <= self.card <= len(request.cards):
-                raise ValueError("Unknown card number")
-            card = request.cards[self.card - 1]
+            card = next((c for c in request.cards if c.card == self.card), None)
+            if card is None:
+                # An expired goal may only be cited as a repeat of a prior acceptance.
+                if self.card not in request.credited_cards or not any(
+                    i.day == request.activity[-1].day
+                    and i.matched_card == self.card
+                    and i.reward == 1
+                    and i.matched_candidate == self.candidate
+                    for i in request.interaction_history
+                ):
+                    raise ValueError("Unknown or ineligible card or candidate")
+                if (
+                    self.reward != -0.5
+                    or self.exception is not None
+                    or self.evidence_ids
+                ):
+                    raise ValueError(
+                        "An expired credit only permits a repeat with reward -0.5 and empty evidence_ids"
+                    )
+                return self
             if not self.candidate or not 1 <= self.candidate <= len(card.candidates):
                 raise ValueError("Unknown candidate number")
             if self.exception == "mistimed":
@@ -214,7 +241,7 @@ class ProactiveSupportJudge:
         self.config = config
 
     def evaluate(self, request: JudgeInput) -> tuple[Judgment, dict | None]:
-        if not request.cards:
+        if not request.cards and not request.credited_cards:
             return Judgment(
                 card=None,
                 candidate=None,

@@ -5,10 +5,10 @@ from collections import Counter, deque
 from usersense.metrics.judge import (
     Activity,
     Interaction,
-    JudgeCard,
     JudgeInput,
     Judgment,
     ProactiveSupportJudge,
+    eligible_cards,
 )
 
 
@@ -51,10 +51,9 @@ class SupportEvaluator:
                 offer=prediction["support"][0]["tasks"],
                 activity=[*self.activity_history, current],
                 interaction_history=self.interaction_history,
-                cards=[
-                    JudgeCard.from_card(c, observed)
-                    for c in self.case["days"][day]["cards"]
-                ],
+                cards=list(
+                    eligible_cards(self.case["days"][day]["cards"], observed, key)
+                ),
                 credited_cards=sorted(self.raised[day]),
             )
             if recorded is None:
@@ -79,6 +78,7 @@ class SupportEvaluator:
                     end_ns=current.end_ns,
                     offer=request.offer,
                     matched_card=verdict.card,
+                    matched_candidate=verdict.candidate,
                     outcome=verdict.outcome,
                     reward=verdict.reward,
                     feedback=row["feedback"],
