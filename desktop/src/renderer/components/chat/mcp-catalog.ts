@@ -70,4 +70,12 @@ export const presets = [
     description: 'Search Workers and Cloudflare documentation',
     url: 'https://docs.mcp.cloudflare.com/mcp',
   },
+  {
+    id: 'health-vietnam',
+    category: 'Knowledge & reference',
+    title: 'Health Vietnam',
+    description:
+      'Bilingual clinical guides, WHO Asia-Pacific BMI/TDEE, and CKD-EPI/HbA1c tools',
+    url: 'https://healthvietnam.com/mcp',
+  },
 ];
