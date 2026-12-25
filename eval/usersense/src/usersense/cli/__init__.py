@@ -14,6 +14,7 @@ from usersense.models.replies import AdapterError
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dataset", choices=("desktop", "teamily"), default="desktop")
     parser.add_argument("--data", type=Path, required=True)
     subjects = parser.add_mutually_exclusive_group(required=True)
     subjects.add_argument("--persona")
@@ -63,7 +64,11 @@ def main():
             names = sorted(
                 p.name
                 for p in args.data.iterdir()
-                if any((p / d).is_dir() for d in ("simulation", "recording"))
+                if (
+                    (p / "index.json").is_file()
+                    if args.dataset == "teamily"
+                    else any((p / d).is_dir() for d in ("simulation", "recording"))
+                )
             )
             if not names:
                 raise ValueError("No recordings found")

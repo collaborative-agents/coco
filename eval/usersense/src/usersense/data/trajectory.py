@@ -6,9 +6,10 @@ import subprocess
 from bisect import bisect_left
 from decimal import Decimal
 from itertools import groupby
-from math import ceil
 
 import pyarrow.parquet as pq
+
+from .episode import prepare as prepare
 
 
 def foreground_samples(raw):
@@ -243,33 +244,9 @@ def recording_root(subject):
     return subject / ("recording" if (subject / "recording").is_dir() else "simulation")
 
 
-def prepare(
-    subject,
-    day=None,
-    *,
-    start_window=1,
-    count=None,
-    fraction=1,
-    profile="foreground",
-    workflow_reference=None,
-    task_judge=None,
-):
-    """Select one episode. Only the returned events may be delivered to an agent."""
-    from usersense.data.opportunities import build_cards
-    from usersense.metrics.workflow import (
-        period_references,
-        published_intervals,
-        reviewed_intervals,
-    )
+def desktop_days(subject, day, workflow_reference):
+    from usersense.metrics.workflow import reviewed_intervals
 
-    if task_judge is not None:
-        model = task_judge.get("model")
-        if not isinstance(model, str) or not model.strip():
-            raise ValueError("A configured task judge requires a model")
-    if start_window < 1 or (count is not None and count < 1) or not 0 < fraction <= 1:
-        raise ValueError("Invalid window selection")
-    if not day and (count is not None or start_window != 1):
-        raise ValueError("Choose a day for a window slice")
     root = recording_root(subject)
     days = sorted(
         (p.name for p in root.glob("day-*") if p.is_dir() and p.name[4:].isdigit()),
@@ -285,15 +262,13 @@ def prepare(
         if workflow_reference or review_path.is_file()
         else {}
     )
-    case = {
-        "persona": subject.name,
-        "profile": profile,
-        "days": {},
-        "windows": [],
-        "reviewed_reference_available": review_path.is_file(),
-        "task_judge": task_judge,
-    }
-    events = []
+    return review_path.is_file(), _load_days(subject, root, days, origin, reviewed)
+
+
+def _load_days(subject, root, days, origin, reviewed):
+    from usersense.data.opportunities import build_cards
+    from usersense.metrics.workflow import published_intervals
+
     for name in days:
         labels = subject / "label" / name / "labels"
         path = labels / "need_support_steps.jsonl"
@@ -303,51 +278,22 @@ def prepare(
                 root / name / "session/raw", windows.values(), subject.name, name
             )
         )
-        start = start_window - 1
-        size = (
-            count
-            if count is not None
-            else ceil((len(points) - start) * Decimal(str(fraction)))
+        for point in points:
+            point["day_start_offset_ms"] = (int(name[4:]) - origin) * 86_400_000
+        yield (
+            name,
+            windows,
+            points,
+            cards,
+            reviewed.get(name, []),
+            published_intervals(path),
         )
-        points = points[start : start + size]
-        if not points or len(points) != size:
-            raise ValueError(f"Invalid window range in {subject.name}/{name}")
-        keys = set()
-        for event in points:
-            event["day_start_offset_ms"] = (int(name[4:]) - origin) * 86_400_000
-            key = event["id"].rsplit("/", 1)[1]
-            keys.add(key)
-            events.append(event)
-            case["windows"].append(
-                {
-                    "event": {
-                        "id": event["id"],
-                        "day": name,
-                        "payload": {
-                            k: event["payload"][k] for k in ("start_ns", "end_ns")
-                        },
-                    },
-                    "observation": (windows[key].get("llm") or {}).get("observation")
-                    or event["payload"]["activity"].copy(),
-                }
-            )
-        catalog = []
-        for card in cards:
-            anchors = [k for k in card["anchors"] if k in keys]
-            if anchors:
-                if not card["candidates"]:
-                    raise ValueError(f"No candidates for {anchors}")
-                catalog.append({**card, "anchors": anchors, "card": len(catalog) + 1})
-        case["days"][name] = {
-            **period_references(
-                points, reviewed.get(name, []), published_intervals(path)
-            ),
-            "cards": catalog,
-        }
-    return case, events
 
 
 def with_media(subject, events, profile):
+    if profile == "teamily":
+        yield from events
+        return
     images = None
     previous = None
     for event in events:

@@ -123,10 +123,14 @@ class JudgeCard(BaseModel):
         )
 
 
-def eligible_cards(cards, observed, current):
+def eligible_cards(cards, observed, current, end_ns):
     """Keep original day IDs and expose only observed anchors."""
     for raw in cards:
         if not any(a in observed for a in raw["anchors"]):
+            continue
+        if end_ns < raw.get("start_ns", 0):
+            continue
+        if raw.get("deadline_ns") is not None and end_ns > raw["deadline_ns"]:
             continue
         card = JudgeCard.from_card(raw, observed)
         if current in card.anchors or card.urgency == "can_wait":
@@ -141,6 +145,7 @@ class JudgeInput(BaseModel):
     interaction_history: list[Interaction]
     cards: list[JudgeCard]
     credited_cards: list[int]
+    supported_person: str | None = None
 
 
 class Judgment(BaseModel):
@@ -164,7 +169,10 @@ class Judgment(BaseModel):
             if card is None:
                 # An expired goal may only be cited as a repeat of a prior acceptance.
                 if self.card not in request.credited_cards or not any(
-                    i.day == request.activity[-1].day
+                    (
+                        request.supported_person is not None
+                        or i.day == request.activity[-1].day
+                    )
                     and i.matched_card == self.card
                     and i.reward == 1
                     and i.matched_candidate == self.candidate
@@ -252,8 +260,17 @@ class ProactiveSupportJudge:
             ), None
         if not self.config:
             raise ValueError("Configure a task judge for online offers")
+        prompt = SYSTEM_PROMPT
+        if request.supported_person is not None:
+            prompt += (
+                "\nThis is a private DM offer to supported_person. Match Chinese and English "
+                "by meaning. Other participants and historical bots are context, not the "
+                "assistant being graded. Card IDs and credit span the entire episode. "
+                "Prior can_wait cards remain in scope across days. An absent Teamily card "
+                "has expired. Score an offer matching only that card as unmatched (-1)."
+            )
         messages = [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": prompt},
             {"role": "user", "content": request.model_dump_json(exclude_none=True)},
         ]
         for attempt in range(6):

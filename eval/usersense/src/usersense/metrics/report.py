@@ -68,4 +68,14 @@ def grade(case, rows):
         "workflow_identity": workflow,
         "workflow_identity_by_day": daily,
     }
+    if case["profile"] == "teamily":
+        report["supported_person"] = case["supported_person"]
+        report["opportunities"] = [
+            {
+                key: card[key]
+                for key in ("card", "opportunity_id", "shared_opportunity_id", "source")
+            }
+            for data in case["days"].values()
+            for card in data["cards"]
+        ]
     return rewards, report

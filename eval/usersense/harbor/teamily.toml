@@ -1,0 +1,6 @@
+# Run with --local --agent quiet. For model runs add the inference and
+# task_judge tables from example.toml using endpoints approved for the chats.
+dataset = "teamily"
+data = "/data/shaoyj/teamily/always_on_samples_20261218/episodes"
+persona = "ep01_engineer_e"
+agent = "quiet"

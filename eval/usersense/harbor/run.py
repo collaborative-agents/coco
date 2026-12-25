@@ -43,10 +43,11 @@ def main():
     if agent not in AGENTS:
         parser.error(f"Unknown agent {agent!r}. Choose from {', '.join(AGENTS)}.")
     policy = args.policy or config.get("policy", "baseline")
+    dataset = config.get("dataset", "desktop")
     images = (
         args.window_images
         if args.window_images is not None
-        else config.get("window_images", True)
+        else config.get("window_images", dataset == "desktop")
     )
     budget = config.get("max_queries_per_window", 2)
     if type(images) is not bool or type(budget) is not int or budget < 0:
@@ -104,6 +105,7 @@ def main():
         config["persona"],
         task,
         config.get("day"),
+        dataset=dataset,
         start_window=config.get("start_window", 1),
         count=config.get("count"),
         window_images=images,

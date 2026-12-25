@@ -12,6 +12,17 @@ from usersense.metrics.judge import (
 )
 
 
+def credit_scope(case, day):
+    return None if case["profile"] == "teamily" else day
+
+
+def catalogs(case):
+    """Desktop credit resets daily. Teamily cards span the selected episode."""
+    if case["profile"] == "teamily":
+        return {None: [card for day in case["days"].values() for card in day["cards"]]}
+    return {name: day["cards"] for name, day in case["days"].items()}
+
+
 class SupportEvaluator:
     """Build causal inputs and commit verified rewards once, in recording order."""
 
@@ -20,8 +31,9 @@ class SupportEvaluator:
         self.judge = ProactiveSupportJudge(case.get("task_judge"))
         self.activity_history = deque(maxlen=9)
         self.interaction_history: list[Interaction] = []
-        self.raised = {day: set() for day in case["days"]}
-        self.observed = {day: {} for day in case["days"]}
+        self.catalogs = catalogs(case)
+        self.raised = {scope: set() for scope in self.catalogs}
+        self.observed = {scope: {} for scope in self.catalogs}
         self.index = 0
 
     def evaluate(self, prediction, *, recorded=None):
@@ -32,6 +44,7 @@ class SupportEvaluator:
         if prediction["trigger_id"] != tid:
             raise ValueError("Prediction out of order")
         day = event["day"]
+        scope = credit_scope(self.case, day)
         current = Activity(
             day=day,
             trigger_id=tid,
@@ -46,15 +59,21 @@ class SupportEvaluator:
         elif not prediction["support"]:
             row.update(reward=0, outcome="silent")
         else:
-            observed = {**self.observed[day], key: tid}
+            observed = {**self.observed[scope], key: tid}
+            cards = list(
+                eligible_cards(self.catalogs[scope], observed, key, current.end_ns)
+            )
+            credited = self.raised[scope]
+            if self.case["profile"] == "teamily":
+                # After a hard deadline a late offer scores -1, even after credit.
+                credited = credited.intersection(card.card for card in cards)
             request = JudgeInput(
+                supported_person=self.case.get("supported_person"),
                 offer=prediction["support"][0]["tasks"],
                 activity=[*self.activity_history, current],
                 interaction_history=self.interaction_history,
-                cards=list(
-                    eligible_cards(self.case["days"][day]["cards"], observed, key)
-                ),
-                credited_cards=sorted(self.raised[day]),
+                cards=cards,
+                credited_cards=sorted(credited),
             )
             if recorded is None:
                 verdict, usage = self.judge.evaluate(request)
@@ -86,8 +105,8 @@ class SupportEvaluator:
                 )
             )
             if verdict.reward == 1:
-                self.raised[day].add(verdict.card)
-        self.observed[day][key] = tid
+                self.raised[scope].add(verdict.card)
+        self.observed[scope][key] = tid
         self.activity_history.append(current)
         self.index += 1
         return row
@@ -106,8 +125,10 @@ def proactive_support_metrics(case, rows):
         start, end = (event["payload"][k] for k in ("start_ns", "end_ns"))
         left, right = bounds.get(day, (start, end))
         bounds[day] = (min(left, start), max(right, end))
-        ends[day, event["id"].rsplit("/", 1)[-1]] = end
+        scope = credit_scope(case, day)
+        ends[scope, event["id"].rsplit("/", 1)[-1]] = end
     hours = sum(end - start for start, end in bounds.values()) / 3.6e12
+    groups = catalogs(case)
     offsets = []
     for row in rows:
         if row["feedback"] != "Accept":
@@ -115,14 +136,17 @@ def proactive_support_metrics(case, rows):
         tid = row["trigger_id"]
         _, day, key = tid.rsplit("/", 2)
         card = row["match"]["card"]
-        anchors = case["days"][day]["cards"][card - 1]["anchors"]
-        nearest = min(anchors, key=lambda a: abs(ends[day, a] - ends[day, key]))
+        scope = credit_scope(case, day)
+        anchors = groups[scope][card - 1]["anchors"]
+        nearest = min(anchors, key=lambda a: abs(ends[scope, a] - ends[scope, key]))
         offsets.append(
             {
                 "id": tid,
                 "card": card,
                 "anchor": nearest,
-                "offset_seconds": round((ends[day, key] - ends[day, nearest]) / 1e9, 3),
+                "offset_seconds": round(
+                    (ends[scope, key] - ends[scope, nearest]) / 1e9, 3
+                ),
             }
         )
     complete = len(rows) == len(case["windows"]) and not counts["failure"]

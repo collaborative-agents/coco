@@ -45,3 +45,36 @@ count = 40
 The launcher prints a directory under `logs/usersense/harbor-*/`. Open `jobs/*/*/verifier/reward.json` inside that directory and check `completed` is `1` before using `reward`. The adjacent `report.json` contains per-window decisions and aggregate metrics. Keep recordings and reports private.
 
 See [Harbor options](harbor/README.md) for local execution and task reuse, or [AGENT.md](AGENT.md) for the code map and experiment workflow.
+
+## Replay Teamily
+
+Desktop remains the default. The [Teamily example](harbor/teamily.toml) selects
+one supported person and all recorded days. Run it locally without model calls
+from the repository root.
+
+```sh
+./eval/usersense/harbor/run.py eval/usersense/harbor/teamily.toml --local --agent quiet
+```
+
+Set `dataset = "teamily"` and point `data` at the export's `episodes` directory.
+Use the episode directory name as `persona`. The day number in `index.json`
+maps to `day-1`, `day-2`, etc. To check every episode in the sample, run
+
+```sh
+uv run --locked --project eval/usersense usersense --dataset teamily \
+  --data /data/shaoyj/teamily/always_on_samples_20261218/episodes \
+  --all-personas --agent python3 eval/usersense/examples/quiet_agent.py
+```
+
+Each activity contains the supported person and the newly visible events in
+the annotated window. The first selected activity also carries the snapshot.
+The original session timestamps span days. The agent offers help privately to
+the supported person. The loader rejects goals without an approved DM route.
+Screenshots and desktop workflow references are unavailable.
+
+Overlapping opportunities have separate credit. A `now` card requires an
+annotated anchor whose window closes by its deadline. A `can wait` card stays
+in scope across selected days. A recorded resolution takes effect at the
+first decision containing that event. A fresh slice has no prior credit or
+history. The December sample has overlapping timelines and unreviewed AI
+labels. Use shared opportunity IDs when comparing people.

@@ -22,6 +22,7 @@ def run_persona(args, persona):
     case, events = prepare(
         subject,
         None if args.all_days or args.all_personas else args.day or "day-1",
+        dataset=args.dataset,
         start_window=args.point or args.start_window,
         count=1 if args.point else args.count,
         fraction=args.replay_fraction,
@@ -31,7 +32,7 @@ def run_persona(args, persona):
     )
 
     def activities():
-        return with_media(subject, events, profile)
+        return with_media(subject, events, case["profile"])
 
     if args.preview:
         for event in activities():

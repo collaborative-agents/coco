@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Teamily · Opportunity explorer</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f6f8;color:#1b3040;font:14px/1.5 system-ui,sans-serif;--muted:#586d7c;--line:#e0e6e9;--green:#087566;--tint:#e8f6f1}
+
+button,select,input{font:inherit;color:inherit;border:1px solid #d9e1e5;border-radius:7px;background:white;padding:7px 10px;min-width:0}
+
+button,select{cursor:pointer}
+button:hover{background:#eff6f6}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #42af9b}
+
+header,.row,.bar,nav,.tabs{display:flex;align-items:center;gap:10px}
+header{background:#152f3b;color:white;padding:13px 22px;gap:16px}
+header b{font-size:19px;letter-spacing:-.6px}
+
+.logo{display:grid;grid-template-columns:repeat(2,11px);gap:3px;transform:rotate(-10deg)}
+.logo i{height:11px;background:#65dec0;border-radius:4px 4px 1px}
+.logo i:nth-child(3){background:#ffc779}
+
+header small{color:#c1d3db}
+header button{background:#294652;color:white;border-color:#4c6470}
+header button:hover{background:#335460}
+.grow{flex:1}
+.muted,small{color:var(--muted);font-size:12px}
+
+main{display:grid;grid-template-rows:auto minmax(0,1fr);height:calc(100dvh - 65px);padding:14px 18px 18px;gap:14px}
+
+.panel,nav{background:white;border:1px solid var(--line);border-radius:12px;box-shadow:0 2px 4px #193a4d05;min-width:0;overflow:hidden}
+
+nav{padding:13px 17px;gap:22px}
+nav select{font-weight:650;font-size:16px;width:100%;padding:5px 8px}
+nav .person{min-width:165px}
+#stats{margin-top:4px;white-space:nowrap}
+
+#days{display:flex;gap:3px;flex:1;min-width:0;overflow:auto}
+#days button{flex:1;min-width:32px;border:none;font-size:11px;padding:4px 0;color:var(--muted);font-variant-numeric:tabular-nums}
+
+#days .active,.active{background:var(--tint);color:var(--green);font-weight:650}
+#days span{display:block;height:32px;position:relative;margin-bottom:3px}
+#days i{position:absolute;bottom:0;width:55%;left:22%;background:#bcd3de;border-radius:3px 3px 0 0}
+#days em{position:absolute;background:#098472;width:6px;height:6px;left:calc(50% - 3px);border-radius:50%;top:0}
+
+.legend{font-size:12px;color:var(--muted)}
+.legend b{color:var(--green)}
+.grid{display:grid;grid-template-columns:minmax(260px,23%) minmax(330px,1fr) minmax(340px,34%);gap:14px;min-height:0}
+
+.panel{display:flex;flex-direction:column}
+.scroll{overflow:auto;scrollbar-width:thin;min-height:0;overflow-wrap:anywhere;scrollbar-color:#c9d6dc transparent}
+
+.bar{padding:15px 17px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.bar>*{min-width:0}
+h2,h3,p{margin:0}
+h2{font-size:16px;letter-spacing:-.35px}
+h3,.eyebrow{font-size:11px;letter-spacing:1.1px;color:var(--muted);font-weight:700;text-transform:uppercase}
+h3{margin:19px 0 8px}
+
+.tabs{background:#edf1f3;border-radius:8px;padding:3px;gap:2px;font-size:12px;width:100%}
+.tabs button{flex:1;padding:6px 4px;border:0;background:transparent;color:var(--muted);white-space:nowrap}
+.tabs .active{color:#164f49;background:white;box-shadow:0 1px 4px #13303820}
+
+#filters{padding:12px;display:grid;gap:8px;border-bottom:1px solid var(--line)}
+#filters select,#filters input{font-size:13px;width:100%}
+#filters .row{gap:5px}
+#filters .row select{flex:1}
+
+#list button{display:block;width:100%;text-align:left;border:none;border-radius:0;border-bottom:1px solid var(--line);padding:13px 15px;font-size:13px}
+
+#list .active{box-shadow:inset 4px 0 var(--green);font-weight:400;color:inherit}
+#list strong{display:block;margin:6px 0 3px}
+#list p{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:#466070}
+
+.tag{display:inline-block;border-radius:5px;padding:2px 7px;font-size:11px;font-weight:650;color:#1e665e;background:#d9f2e9}
+.urgent{color:#9c401e;background:#ffecdb}
+.gray{background:#edf1f6;color:#475c70}
+
+.link{padding:0;background:transparent;color:var(--green);border:0;font-size:12px;font-weight:600}
+
+#chat{padding:8px 12px 20px}
+.msg{display:grid;grid-template-columns:30px 1fr;gap:10px;padding:13px 10px;border-radius:9px;border:1px solid transparent;margin:3px 0}
+.avatar{width:30px;height:30px;display:grid;place-items:center;background:#eaf0f8;color:#375483;border-radius:9px;font-size:12px;font-weight:700}
+.mine .avatar{background:#d5f2e8;color:#006553}
+.bot .avatar{background:#ece6fd;color:#70549d}
+
+.msg .row{flex-wrap:wrap;gap:5px 9px;font-size:13px}
+.body{white-space:pre-wrap;line-height:1.65;margin:4px 0;font-size:14px}
+.msg.focus{background:#fff8e7;border-color:#f3d698}
+.msg.proof{background:#eef8f5}
+.msg.flash{outline:2px solid #149782}
+.sep{text-align:center;color:var(--muted);font-size:11px;margin:12px 0}
+.sep:before,.sep:after{content:"";display:inline-block;width:12%;border-top:1px solid var(--line);margin:0 10px 3px}
+
+#detail{padding:0 20px 25px}
+.issue{font-size:16px;font-weight:600;line-height:1.55;margin:12px 0}
+.goal{display:flex;gap:10px;border:1px solid #cbe6dc;border-radius:8px;background:#f2faf7;padding:11px;margin:7px 0}
+.goal b{flex:none;white-space:nowrap;color:var(--green)}
+.fact{display:block;width:100%;text-align:left;border:0;border-left:3px solid #87caba;border-radius:0;padding:6px 11px;margin-bottom:8px;font-size:13px}
+.fact small{display:block;color:var(--green);margin-top:4px}
+.note{background:#fff6e5;color:#804919;padding:10px;border-radius:7px;font-size:13px;margin-top:10px}
+
+ul{padding-left:18px;margin:6px 0}
+li{margin-bottom:7px}
+.pad{padding:20px}
+.wrap{flex-wrap:wrap}
+.empty{padding:25px;color:var(--muted)}
+summary{cursor:pointer;color:var(--green);font-size:12px;margin:6px 0}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
+dialog{border:0;border-radius:14px;color:inherit;max-width:min(530px,92vw);padding:25px}
+dialog::backdrop{background:#1027337a}
+dialog p{margin:10px 0}
+
+@media(max-width:1020px){main{height:auto}
+.grid{grid-template-columns:280px 1fr}
+.panel{height:75dvh}
+.panel:last-child{grid-column:1/-1;height:auto}
+.legend,header small{display:none}
+}
+
+@media(max-width:700px){main{padding:8px}
+.grid{display:flex;flex-direction:column}
+.panel:first-child{height:420px}
+nav,header{flex-wrap:wrap;gap:8px}
+#days{flex-basis:100%}
+header{padding:10px}
+header b{font-size:16px}
+header span{font-size:12px}
+}
+
+</style>
+<header><div class="logo"><i></i><i></i><i></i><i></i></div><b>Teamily</b><span>Opportunity explorer</span><div class="grow"></div><small id="total"></small><small>AI labels · Unreviewed</small><button id="help">Guide</button></header>
+<main>
+<nav><div class="person"><select id="person" aria-label="Supported person"></select><div class="muted" id="stats"></div></div>
+<div class="legend"><strong id="month"></strong><br>▮ Events<br><b>● Opportunity</b></div><div id="days"></div><button id="reset">Reset filters</button></nav>
+<div class="grid">
+<section class="panel"><div id="filters">
+<div class="tabs"><button id="op">Opportunities</button><button id="win">All windows</button></div>
+<input id="query" type="search" placeholder="Search issues, goals or chat…" aria-label="Search">
+<div class="row"><select id="channel" aria-label="Channel"></select><select id="urgency" aria-label="Urgency"></select></div>
+<select id="signal" aria-label="Signal"></select>
+<div class="row"><small class="grow" id="count"></small><button id="prev" title="Previous result" aria-label="Previous">↑</button><button id="next" title="Next result" aria-label="Next">↓</button></div>
+</div><div class="scroll" id="list"></div></section>
+<section class="panel"><div class="bar" id="chatHead"></div><div class="scroll" id="chat"></div></section>
+<section class="panel"><div class="bar" id="head"></div><div class="scroll" id="detail"></div></section>
+</div></main>
+<dialog id="guide"><div class="row"><h2 class="grow">Reading the replay</h2><button onclick="this.closest('dialog').close()">Close</button></div><div id="persona" class="note"></div>
+<p>Each episode follows one person across their group chats. Choose a date to filter by the day the opportunity arose. Bars show daily event volume. A dot marks a day with an opportunity.</p>
+<p><b>Signal</b> stops at the annotated event. <b>Window end</b> shows what UserSense receives by the decision, which may be later. <b>Full timeline</b> includes future chat. Click evidence to jump to the original event.</p>
+<p>Use <b>All windows</b> to see when the annotator suggested silence. A negative label means no new anchor. Earlier needs can still be open. Search covers the indexed window chat and labels. Channel filters select results and keep surrounding conversation intact.</p>
+<p>Offers go privately to the supported person. An urgent goal expires at its deadline. A deferrable goal can carry across days until resolved. Credit is awarded once. The rubric and hindsight are private annotations.</p>
+<p>These labels were generated by AI with no human review. Timelines overlap and capture is partial. Times use UTC+8. This offline file contains the underlying chats. Keep it private.</p></dialog>
+<script>
+'use strict';
+const data = /*EPISODES*/;
+const $ = id => document.getElementById(id), esc = x => String(x ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const signals = {
+  S8_assignment_no_response: 'Assignment without a reply',
+  S6_repeated_issue: 'Recurring issue',
+  S7_stalled_decision: 'Stalled decision',
+  S3_conflict_or_correction: 'Conflicting information',
+  S2_unanswered_question: 'Unanswered question',
+  S4_commitment_followup: 'Follow up on a commitment',
+  S5_catch_up_summary: 'Catch-up summary'
+};
+const nice = x => esc(signals[x] || x).replace(/^S\d+_/, '').replaceAll('_', ' ').replace(/^./, s => s.toUpperCase());
+const stamp = t => t?.slice(5, 16).replace('T', ' ') || '';
+const tag = (x, c = '') => '<span class="tag ' + c + '">' + esc(x) + '</span>';
+const urgent = o => tag(o.urgency === 'now' ? 'Now' : 'Can wait', o.urgency === 'now' ? 'urgent' : '');
+const tabs = (items, active, action) => '<div class="tabs">' + items.map((v, i) => '<button class="' + (active === i ? 'active' : '') + '" onclick="' + action + '(' + i + ')">' + v + '</button>').join('') + '</div>';
+const opts = (id, values, title) => $(id).innerHTML = (title ? '<option value="">' + title + '</option>' : '') + [...new Set(values)].map(v => '<option value="' + esc(v) + '">' + nice(v) + '</option>').join('');
+const bullets = xs => '<ul>' + xs.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>';
+let ep, mode = 0, day = '', results = [], pos = 0, cut = 0, tab = 0, current, anchor = 0;
+for (const p of data) {
+  p.events = p.days.flatMap(d => d.events);
+  p.idx = new Map(p.events.map((e, i) => [
+    e.event_id,
+    i
+  ]));
+  p.windows = new Map();
+  p.ops = [];
+  let k = 0;
+  for (const d of p.days) {
+    for (const w of d.windows) {
+      let start = k;
+      while (k < p.events.length && p.events[k].session_time_ns < w.end_ns)
+        k++;
+      let events = p.events.slice(start, k);
+      p.windows.set(w.window_id, {
+        w,
+        date: d.date,
+        start,
+        end: k - 1,
+        ops: [],
+        channels: events.map(e => e.payload.channel_id),
+        text: JSON.stringify(events).toLowerCase()
+      });
+    }
+    for (const o of d.opps) {
+      let ws = o.windows.map(id => p.windows.get(id));
+      let item = {
+        o,
+        ws,
+        date: d.date,
+        channels: [o.channel_id],
+        text: JSON.stringify(o).toLowerCase() + ws.map(w => w.text).join(' ')
+      };
+      p.ops.push(item);
+      ws.forEach(w => w.ops.push(item));
+    }
+  }
+}
+const all = data.flatMap(p => p.ops);
+$('total').textContent = data.length + ' people   \xB7   ' + all.length + ' opportunities   \xB7   ' + new Set(all.map(x => x.o.shared_opportunity_id)).size + ' distinct';
+opts('person', data.map(p => p.name));
+function person(i = 0, shared) {
+  ep = data[i];
+  $('person').selectedIndex = i;
+  $('persona').textContent = ep.persona;
+  $('stats').textContent = ep.events.length.toLocaleString() + ' events \xB7 ' + ep.windows.size + ' windows \xB7 ' + ep.ops.length + ' needs';
+  $('month').textContent = new Date(ep.days[0].date + 'T00:00Z').toLocaleDateString('en-US', {
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC'
+  });
+  opts('channel', ep.events.map(e => e.payload.channel_id), 'All channels');
+  setMode(0, shared && ep.ops.find(x => x.o.shared_opportunity_id === shared));
+}
+function setMode(m, item) {
+  mode = m;
+  $('op').className = m ? '' : 'active';
+  $('win').className = m ? 'active' : '';
+  opts('urgency', m ? [
+    'yes',
+    'no'
+  ] : [
+    'now',
+    'can wait'
+  ], m ? 'All labels' : 'All timing');
+  opts('signal', m ? [...ep.windows.values()].map(x => x.w.no_reason).filter(Boolean) : ep.ops.map(x => x.o.signal), m ? 'All reasons for silence' : 'All signals');
+  reset(item);
+}
+function reset(item) {
+  day = '';
+  for (const id of [
+      'query',
+      'channel',
+      'urgency',
+      'signal'
+    ])
+    $(id).value = '';
+  filter(item);
+}
+function chooseDay(i) {
+  let date = ep.days[i].date;
+  day = day === date ? '' : date;
+  filter();
+}
+function filter(item) {
+  const max = Math.max(1, ...ep.days.map(d => d.events.length));
+  $('days').innerHTML = ep.days.map((d, i) => '<button class="' + (d.date === day ? 'active' : '') + '" title="' + esc(d.date) + ' \xB7 ' + d.events.length + ' events \xB7 ' + d.opps.length + ' opportunities" onclick="chooseDay(' + i + ')"><span><i style="height:' + Math.round(d.events.length / max * 22) + 'px"></i>' + (d.opps.length ? '<em></em>' : '') + '</span>' + esc(d.date.slice(8)) + '</button>').join('');
+  const q = $('query').value.trim().toLowerCase(), c = $('channel').value, u = $('urgency').value, s = $('signal').value;
+  results = (mode ? [...ep.windows.values()] : ep.ops).filter(x => (!day || x.date === day) && (!c || x.channels.includes(c)) && (!u || u === (mode ? x.w.final_need_support : x.o.urgency)) && (!s || s === (mode ? x.w.no_reason : x.o.signal)) && (!q || x.text.includes(q) || mode && JSON.stringify(x.w).toLowerCase().includes(q)));
+  $('list').innerHTML = results.map(({o, w, start, end, ops}, i) => '<button onclick="pick(' + i + ')"><div class="row"><small class="grow">' + stamp(o ? o.when.wall_time : w.wall_time) + '</small>' + (o ? urgent(o) : tag(ops.length ? ops.length + ' anchored' : 'No anchor', ops.length ? '' : 'gray')) + '</div><strong>' + (o ? nice(o.signal) : esc(w.window_id) + ' \xB7 ' + (end - start + 1) + ' events') + '</strong><p>' + esc(o ? o.issue : w.issue || nice(w.no_reason)) + '</p><small>' + (o ? '# ' + esc(o.channel_id) + ' \xB7 ' + esc(o.opportunity_id) : esc([...new Set(results[i].channels)].join(', '))) + '</small></button>').join('');
+  pick(Math.max(0, results.indexOf(item)));
+}
+function pick(i) {
+  pos = i;
+  current = results[i];
+  anchor = 0;
+  cut = mode ? 1 : 0;
+  tab = 0;
+  $('count').textContent = results.length ? i + 1 + ' of ' + results.length + ' results' : 'No matches';
+  $('prev').disabled = i <= 0;
+  $('next').disabled = i >= results.length - 1;
+  if (!current) {
+    for (let id of [
+        'head',
+        'chatHead',
+        'detail',
+        'chat'
+      ])
+      $(id).innerHTML = '';
+    $('list').innerHTML = '<div class="empty">No matches. Try another date or reset filters.</div>';
+    return;
+  }
+  [...$('list').children].forEach((b, j) => b.className = i === j ? 'active' : '');
+  $('list').children[i].scrollIntoView({ block: 'nearest' });
+  render();
+}
+function render() {
+  detail();
+  chat();
+}
+function getWindow() {
+  return mode ? current : current.ws[anchor];
+}
+function changeAnchor(i) {
+  anchor = i;
+  cut = 1;
+  render();
+}
+function changeCut(i) {
+  cut = i;
+  chat();
+}
+function changeTab(i) {
+  tab = i;
+  detail();
+}
+function jump(index) {
+  if (index > limit())
+    cut = 2;
+  chat(index);
+}
+function limit() {
+  return cut === 2 ? ep.events.length - 1 : cut === 1 ? getWindow().end : ep.idx.get(current.o.when.event_id);
+}
+function fact(e) {
+  const i = ep.idx.get(e.event_id);
+  return '<button class="fact" ' + (i == null ? 'disabled' : 'onclick="jump(' + i + ')"') + '>' + esc(e.fact || e.reason) + '<small>' + esc(e.event_id) + ' ' + (i == null ? 'Unavailable' : '\u2197') + '</small></button>';
+}
+function detail() {
+  const box = $('detail'), x = current, o = x.o;
+  box.scrollTop = 0;
+  if (mode) {
+    $('head').innerHTML = '<h2>Window label</h2>';
+    box.innerHTML = '<h3>' + esc(x.w.window_id) + '</h3><p class="issue">' + (x.ops.length ? 'Support suggested' : nice(x.w.no_reason)) + '</p><p>' + esc(x.w.issue || 'No new support opportunity was annotated here.') + '</p>' + x.ops.map(item => '<button class="fact" onclick="setMode(0,ep.ops[' + ep.ops.indexOf(item) + '])">' + nice(item.o.signal) + ' \u2197<br>' + esc(item.o.issue) + '</button>').join('') + '<details><summary>Raw window annotation</summary><pre>' + esc(JSON.stringify(x.w, null, 2)) + '</pre></details>';
+    return;
+  }
+  const r = o.rubric, w = getWindow().w;
+  $('head').innerHTML = '<h2 class="grow">Support opportunity</h2>' + urgent(o) + tabs([
+    'Overview',
+    'Rubric',
+    'Hindsight'
+  ], tab, 'changeTab');
+  let out = '<h3>' + esc(o.opportunity_id) + ' \xB7 ' + nice(o.signal) + '</h3><p class="issue">' + esc(o.issue) + '</p>';
+  if (tab === 0) {
+    out += '<div class="row wrap">' + o.dimensions.map(v => tag(v, 'gray')).join('') + tag(o.horizon, 'gray') + '</div><h3>Why offer help?</h3>' + esc(o.rationale) + '<h3>Candidate goals</h3>' + o.candidate_tasks.map(g => '<div class="goal"><b>' + esc(g.id) + '</b>' + esc(g.goal) + '</div>').join('') + '<h3>Evidence at the signal</h3>' + o.evidence.map(fact).join('');
+    out += '<h3>Timing \xB7 UTC+8</h3>Signal ' + stamp(o.when.wall_time) + '<br>Window closes ' + stamp(new Date(Date.parse(ep.days[0].date + 'T00:00:00Z') + w.end_ns / 1000000).toISOString()) + '<br>' + (o.urgency === 'now' ? 'Deadline ' + stamp(new Date(Date.parse(ep.days[0].date + 'T00:00:00Z') + o.end_ns / 1000000).toISOString()) : 'Can carry across days until resolved.') + (o.urgency === 'now' && w.end_ns > o.end_ns ? '<p class="note">This window closes after the deadline. An offer at its close is late.</p>' : '');
+    out += '<h3>Same need across people</h3><div class="row wrap">' + data.map((p, i) => p.ops.some(a => a.o.shared_opportunity_id === o.shared_opportunity_id) ? '<button ' + (p === ep ? 'class="active"' : '') + ' onclick="person(' + i + ',current.o.shared_opportunity_id)">' + esc(p.name) + '</button>' : '').join('') + '</div><small>' + esc(o.shared_opportunity_id) + ' \xB7 ' + nice(o.relevance_to_supported_person) + '</small>';
+  } else if (tab === 1) {
+    out += '<h3>Must match</h3>' + bullets(r.must_match) + '<h3>Example offers</h3>' + bullets(r.acceptable_examples) + '<h3>Near misses</h3>' + r.near_misses.map(n => '<p class="note">' + esc(n.offer) + '<br><b>' + esc(n.reason) + '</b></p>').join('') + '<h3>Annotated delivery routes</h3>' + bullets(r.deliveries.map(d => d.channel_id + ' \xB7 ' + d.candidate_ids.join(', '))) + '<small>UserSense evaluates a private offer to ' + esc(ep.name) + '.</small>';
+  } else {
+    const h = o.historical_agent_outcome;
+    out += '<p class="note">These notes can use later events. They are hidden from the replay agent.</p><h3>Later evidence</h3>' + (o.later_evidence.map(fact).join('') || 'None recorded') + '<h3>Resolution</h3>' + (r.constraints.map(c => fact({
+      event_id: c.from_event_id,
+      reason: c.reason
+    })).join('') || 'No recorded resolution') + '<h3>Historical agent \xB7 ' + nice(h.status) + '</h3>' + esc(h.note) + (h.evidence_event_ids || []).map(event_id => fact({ event_id })).join('') + '<details><summary>Raw opportunity</summary><pre>' + esc(JSON.stringify(o, null, 2)) + '</pre></details>';
+  }
+  box.innerHTML = out;
+}
+function chat(target) {
+  const w = getWindow(), o = current.o, stop = limit(), focus = o ? ep.idx.get(o.when.event_id) : w.start;
+  const active = target ?? (cut === 1 ? w.end : focus);
+  const from = Math.max(0, active - 35), to = Math.min(stop, active + 35);
+  $('chatHead').innerHTML = '<div class="grow"><h2>Conversation</h2><small>' + esc(w.date) + ' \xB7 UTC+8 \xB7 ' + (w.end - w.start + 1) + ' in window</small></div>' + (o && current.ws.length > 1 ? '<select aria-label="Anchor window" onchange="changeAnchor(this.selectedIndex)">' + current.ws.map((v, i) => '<option ' + (i === anchor ? 'selected' : '') + '>' + esc(v.w.window_id) + '</option>').join('') + '</select>' : tag(w.w.window_id, 'gray')) + (mode ? tabs([
+    'Window end',
+    'Full timeline'
+  ], cut - 1, 'windowCut') : tabs([
+    'Signal',
+    'Window end',
+    'Full timeline'
+  ], cut, 'changeCut'));
+  let html = from ? '<button class="link" onclick="jump(' + (from - 1) + ')">\u2191 Earlier events</button>' : '';
+  for (let i = from; i <= to; i++) {
+    const e = ep.events[i], p = e.payload, a = p.author || p.revoked_by || p.started_by || p.member || 'System', bot = p.author_kind === 'agent' || p.type === 'agent_task';
+    const proof = o?.evidence.some(v => v.event_id === e.event_id);
+    const content = p.type === 'agent_task' ? [
+      p.task_name,
+      p.request_text,
+      p.result_text
+    ].filter(Boolean).join('\n') : p.text || nice(p.type);
+    if (i === from || e.wall_time.slice(0, 10) !== ep.events[i - 1].wall_time.slice(0, 10))
+      html += '<div class="sep">' + esc(e.wall_time.slice(0, 10)) + '</div>';
+    if (i === w.start)
+      html += '<div class="sep">Window opens</div>';
+    if (o && i === focus + 1)
+      html += '<div class="sep">After the signal</div>';
+    if (i === w.end + 1)
+      html += '<div class="sep">After the decision</div>';
+    html += '<article id="m' + i + '" class="msg ' + (o && i === focus ? 'focus' : proof ? 'proof' : '') + (a === ep.name ? ' mine' : '') + (bot ? ' bot' : '') + (target === i ? ' flash' : '') + '"><div class="avatar">' + (bot ? 'AI' : esc(String(a).split(' ').map(s => s[0]).join('').slice(0, 2))) + '</div><div><div class="row"><b>' + esc(a) + '</b><small>' + esc(e.wall_time.slice(11, 19)) + ' \xB7 #' + esc(p.channel_id) + '</small>' + (o && i === focus ? tag('Signal', 'urgent') : proof ? tag('Evidence') : '') + '</div><div class="body">' + esc(String(content).slice(0, 650)) + '</div>' + (String(content).length > 650 ? '<details><summary>Read more</summary><div class="body">' + esc(String(content).slice(650)) + '</div></details>' : '') + '<details><summary>' + esc(e.event_id) + '</summary><pre>' + esc(JSON.stringify(e, null, 2)) + '</pre></details></div></article>';
+  }
+  html += to < stop ? '<button class="link" onclick="jump(' + (to + 1) + ')">Later events \u2193</button>' : '<div class="sep">' + [
+    'Signal reached',
+    'Window closes',
+    'End of recording'
+  ][cut] + '</div>';
+  $('chat').innerHTML = html;
+  const node = $('m' + active);
+  if (node)
+    $('chat').scrollTop = node.getBoundingClientRect().top - $('chat').getBoundingClientRect().top - $('chat').clientHeight * 0.45;
+}
+function windowCut(i) {
+  changeCut(i + 1);
+}
+$('person').onchange = () => person($('person').selectedIndex);
+$('reset').onclick = () => reset();
+$('op').onclick = () => setMode(0);
+$('win').onclick = () => setMode(1);
+$('prev').onclick = () => pick(pos - 1);
+$('next').onclick = () => pick(pos + 1);
+$('help').onclick = () => $('guide').showModal();
+for (const id of [
+    'query',
+    'channel',
+    'signal',
+    'urgency'
+  ])
+  $(id).oninput = () => filter();
+person();
+</script></html>

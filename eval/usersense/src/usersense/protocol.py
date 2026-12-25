@@ -9,6 +9,8 @@ from usersense.models.replies import AdapterError, Prediction, Ready, validate_r
 
 def start_event(profile):
     modalities = ["foreground"] if profile == "foreground" else ["foreground", "screen"]
+    if profile == "teamily":
+        modalities = ["teamily"]
     return {"type": "start", "version": 2, "id": "start-1", "modalities": modalities}
 
 

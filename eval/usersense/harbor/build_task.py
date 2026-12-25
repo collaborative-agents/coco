@@ -23,13 +23,14 @@ def build(
     out,
     day=None,
     *,
+    dataset="desktop",
     start_window=1,
     count=None,
     window_images=False,
     reuse_task=None,
     task_judge=None,
 ):
-    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", persona):
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", persona):
         raise ValueError("Invalid persona directory name")
     if out.exists():
         raise ValueError(f"Choose a new task directory: {out}")
@@ -37,6 +38,7 @@ def build(
     case, activities = prepare(
         subject,
         day,
+        dataset=dataset,
         start_window=start_window,
         count=count,
         profile="foreground+screen" if window_images else "foreground",
@@ -119,9 +121,7 @@ def build(
             config.read_text()
             .replace(
                 'profile = "foreground"',
-                'profile = "foreground+screen"'
-                if window_images
-                else 'profile = "foreground"',
+                f'profile = "{case["profile"]}"',
             )
             .replace("PERSONA", persona)
             .replace("CASE_ID", digest[:12])
@@ -132,6 +132,7 @@ def build(
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dataset", choices=("desktop", "teamily"), default="desktop")
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--persona", required=True)
     parser.add_argument("--out", type=Path, required=True)
@@ -156,6 +157,7 @@ def main():
             args.persona,
             args.out,
             args.day,
+            dataset=args.dataset,
             start_window=args.start_window,
             count=args.count,
             window_images=args.window_images,

@@ -11,7 +11,7 @@ def main():
         if event["type"] == "start":
             reply = {"type": "ready", "in_reply_to": event["id"]}
         elif event["kind"] == "activity":
-            app = event["payload"]["activity"]["app"]
+            app = event["payload"]["activity"].get("app")
             # A simple identity baseline groups windows by foreground app.
             workflow = {"id": app, "goal": f"Work in {app}"} if app else None
             reply = {
