@@ -10,6 +10,7 @@ import tomllib
 from pathlib import Path
 
 import usersense
+from usersense.data.benchmarks import DATASETS, SINGLE_PERSONA
 from usersense.data.trajectory import prepare, with_media
 from usersense.models.events import replay_event
 from usersense.protocol import start_event
@@ -30,7 +31,13 @@ def build(
     reuse_task=None,
     task_judge=None,
 ):
-    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", persona):
+    if dataset in SINGLE_PERSONA:
+        if persona is not None:
+            raise ValueError(
+                f"{dataset} uses one persona. Omit persona and select recordings by day."
+            )
+        persona = dataset
+    if not persona or not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", persona):
         raise ValueError("Invalid persona directory name")
     if out.exists():
         raise ValueError(f"Choose a new task directory: {out}")
@@ -132,9 +139,11 @@ def build(
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dataset", choices=("desktop", "teamily"), default="desktop")
+    parser.add_argument("--dataset", choices=DATASETS, default="desktop")
     parser.add_argument("--data", type=Path, required=True)
-    parser.add_argument("--persona", required=True)
+    parser.add_argument(
+        "--persona", help="Persona for desktop, Teamily, KnowU or OSWorld-Persona"
+    )
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--day")
     parser.add_argument("--start-window", type=int, default=1)

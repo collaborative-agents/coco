@@ -2,6 +2,7 @@
 
 import json
 
+from usersense.data.benchmarks import BENCHMARKS, OSWORLD
 from usersense.env import UserSenseEnv
 from usersense.models.events import Start
 from usersense.models.replies import AdapterError, Prediction, Ready, validate_reply
@@ -9,8 +10,10 @@ from usersense.models.replies import AdapterError, Prediction, Ready, validate_r
 
 def start_event(profile):
     modalities = ["foreground"] if profile == "foreground" else ["foreground", "screen"]
-    if profile == "teamily":
-        modalities = ["teamily"]
+    if profile.startswith(OSWORLD + "+"):
+        modalities = [OSWORLD, "screen"]
+    elif profile == "teamily" or profile in BENCHMARKS:
+        modalities = [profile]
     return {"type": "start", "version": 2, "id": "start-1", "modalities": modalities}
 
 

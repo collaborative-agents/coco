@@ -9,6 +9,9 @@ from itertools import groupby
 
 import pyarrow.parquet as pq
 
+from usersense.data import osworld
+from usersense.data.benchmarks import BENCHMARKS, OSWORLD
+
 from .episode import prepare as prepare
 
 
@@ -291,7 +294,10 @@ def _load_days(subject, root, days, origin, reviewed):
 
 
 def with_media(subject, events, profile):
-    if profile == "teamily":
+    if profile.startswith(OSWORLD + "+"):
+        yield from osworld.with_images(subject, events, profile.endswith("+latest"))
+        return
+    if profile == "teamily" or profile in BENCHMARKS:
         yield from events
         return
     images = None

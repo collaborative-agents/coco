@@ -420,3 +420,168 @@ class SqliteObserverTest(unittest.TestCase):
                 self.assertEqual(counts["output_failure"], 2)
                 self.assertEqual(counts["validation_error"], 4)
                 self.assertEqual(counts["model_error"], 3)
+
+    def test_teamily_handoff_uses_only_recent_same_channel_exchanges(self):
+        handoff = runpy.run_path(str(ROOT / "examples/sqlite_observer.py"))[
+            "HandoffCandidate"
+        ]
+        calls = []
+
+        def model(name, instruction, context, images, history):
+            calls.append(context["possible_exchanges"])
+            return json.dumps(
+                {
+                    "action": "offer",
+                    "workflow": None,
+                    "tasks": ["Draft an issue about the parser crash"],
+                    "summary": "Reproduction provided",
+                    "urgency": "can_wait",
+                }
+            ), {}
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            with (
+                closing(Store(root / "replay.sqlite")) as store,
+                closing(handoff(root, "test", model, total_queries=2)) as agent,
+            ):
+
+                def send(n, channel, author, text, kind="human"):
+                    msg = {
+                        "event_id": str(n),
+                        "session_time_ns": n * 10**9,
+                        "payload": {
+                            "channel_id": channel,
+                            "author_kind": kind,
+                            "author": author,
+                            "text": text,
+                        },
+                    }
+                    event = {
+                        "id": f"window-{n}",
+                        "type": "trigger",
+                        "kind": "activity",
+                        "source": "teamily",
+                        "payload": {
+                            "end_ns": (n + 1) * 10**9,
+                            "activity": {"supported_person": "A", "events": [msg]},
+                        },
+                    }
+                    store.deliver(event)
+                    return agent.predict(event)["support"]
+
+                self.assertFalse(send(1, "dev", "A", "Parser dereferences null"))
+                self.assertFalse(send(2, "dev", "B", "怎么复现？"))
+                self.assertFalse(send(3, "ops", "A", "Unrelated"))
+                self.assertTrue(send(4, "dev", "A", "Pass an empty input"))
+                self.assertFalse(send(5, "dev", "A", "Another note"))
+                self.assertFalse(send(6, "dev", "bot", "Status?", "agent"))
+                self.assertFalse(send(7, "dev", "A", "Update"))
+                self.assertFalse(send(8, "dev", "B", "Anything else?"))
+                self.assertFalse(send(30000, "dev", "A", "New topic"))
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(calls[0][0]["question"], "2")
+                self.assertEqual(calls[0][0]["reply"], "4")
+                self.assertEqual(len(calls[0][0]["preceding"]), 2)
+
+    def test_coordination_prior_chat_and_offer_memory(self):
+        policy = runpy.run_path(str(ROOT / "examples/sqlite_observer.py"))[
+            "CoordinationCandidate"
+        ]
+        calls = []
+
+        def model(name, instruction, context, images, history):
+            self.assertFalse(history)
+            calls.append(context)
+            return json.dumps(
+                {
+                    "action": "offer",
+                    "tasks": ["Follow up with the owners"],
+                    "urgency": "can_wait",
+                    "summary": "pending",
+                    "workflow": None,
+                }
+            ), {}
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            with (
+                closing(Store(root / "replay.sqlite")) as store,
+                closing(policy(root, "test", model, total_queries=2)) as agent,
+            ):
+
+                def send(n, author, mentions):
+                    message = {
+                        "author": author,
+                        "author_kind": "human",
+                        "mentions": mentions,
+                        "channel_id": "team",
+                        "text": f"test failure logs requested in message {n}",
+                    }
+                    event = {
+                        "type": "trigger",
+                        "source": "teamily",
+                        "kind": "activity",
+                        "id": f"w{n}",
+                        "payload": {
+                            "activity": {
+                                "supported_person": "Lead",
+                                "events": [{"wall_time": str(n), "payload": message}],
+                            }
+                        },
+                    }
+                    store.deliver(event)
+                    reply = agent.predict(event)
+                    store.accept(reply)
+                    return reply["support"]
+
+                self.assertFalse(send(0, "Other", []))
+                self.assertTrue(send(1, "Other", ["Lead"]))
+                self.assertTrue(send(2, "Lead", []))
+                self.assertEqual(len(calls), 2)
+                self.assertEqual(
+                    calls[0]["prior_chat"],
+                    [["0", "team", "Other", "test failure logs requested in message 0"]],
+                )
+                self.assertEqual(calls[0]["prior_offers"], [])
+                self.assertEqual(
+                    calls[1]["prior_offers"], [["Follow up with the owners"]]
+                )
+                self.assertEqual(
+                    [m[-1] for m in calls[1]["prior_chat"]],
+                    [
+                        "test failure logs requested in message 0",
+                        "test failure logs requested in message 1",
+                    ],
+                )
+
+    def test_coordination_signals(self):
+        route = runpy.run_path(str(ROOT / "examples/sqlite_observer.py"))[
+            "coordination_signals"
+        ]
+
+        def message(author, text, channel="product", mentions=()):
+            return dict(
+                author_kind="human",
+                author=author,
+                text=text,
+                channel_id=channel,
+                mentions=mentions,
+            )
+
+        blocker = message("Tester", "Release test failed", mentions=["Owner"])
+        self.assertEqual(route([blocker], "Owner"), ["blocker"])
+        self.assertEqual(route([blocker, message("Owner", "Looking")], "Owner"), [])
+        other = message("Owner", "Thanks", "operations")
+        self.assertEqual(route([blocker, other], "Owner"), ["blocker"])
+        self.assertEqual(route([blocker], "Another"), [])
+
+        renewal = message("Owner", "Should we cancel this subscription?")
+        self.assertEqual(route([renewal], "Owner"), [])
+        self.assertEqual(
+            route([renewal, message("Finance", "需要取消吗？")], "Owner"), ["decision"]
+        )
+        review = message("Owner", "Review before merge", mentions=["A", "B"])
+        self.assertIn("approval", route([review], "Owner"))
+        review["mentions"] = ["A", "A"]
+        self.assertNotIn("approval", route([review], "Owner"))

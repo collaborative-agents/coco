@@ -78,3 +78,106 @@ in scope across selected days. A recorded resolution takes effect at the
 first decision containing that event. A fresh slice has no prior credit or
 history. The December sample has overlapping timelines and unreviewed AI
 labels. Use shared opportunity IDs when comparing people.
+
+## Replay public benchmarks
+
+Use a local checkout of each linked repository. The same dataset, data and
+persona values work in Harbor TOML and on the CLI. For example, from the
+Coco root, run a credential-free replay with the quiet agent.
+
+```sh
+uv run --locked --project eval/usersense usersense --dataset proactiveagent \
+  --data /path/to/ProactiveAgent/dataset/test_data \
+  --day day-1 --start-window 1 --count 5 \
+  --agent python3 eval/usersense/examples/quiet_agent.py
+```
+
+| Dataset | Data directory within checkout | Day order |
+|---|---|---|
+| [proactiveagent](https://github.com/thunlp/ProactiveAgent) | `dataset/test_data` | 12 traces in filename order |
+| [pitch](https://github.com/Social-Futures-Lab/pitch) | `data` | 35 conversations in order of first appearance in the JSON |
+| [pare](https://github.com/deepakn97/pare) | `data/samples` | 50 samples in Parquet row order |
+| [osworld-persona](https://huggingface.co/datasets/collaborative-agents/OSWorld-Persona) | Dataset root containing the four persona directories | 32 test sessions per persona in order of first appearance |
+| [knowu](https://github.com/ZJU-REAL/KnowU-Bench) | `src/knowu_bench/user_logs` | One day per profile variant |
+
+ProactiveAgent, PITCH and PARE each run as one persona automatically.
+Omit persona options in the CLI and Harbor TOML. By default one agent
+replays all days, retaining memory and feedback across recordings.
+Opportunity credit resets each day. Use `--day day-2` to start a fresh
+session on the second recording. Days reflect replay order and can involve
+different people.
+
+For KnowU, select a profile with `--persona developer` or run every profile
+variant with `--all-personas`. Use `--preview` in place of the agent to inspect
+public events. Each dataset supplies its own modality and activity source.
+Desktop media and workflow references are unavailable.
+
+### OSWorld-Persona
+
+Select `automation_first`, `eager_handson`, `learning_oriented` or
+`reserved_drafts` with `--persona`, or use `--all-personas` for four separate
+sessions. A single persona defaults to all test days. For example, from the
+Coco root with a local [dataset checkout](https://huggingface.co/datasets/collaborative-agents/OSWorld-Persona), run
+
+```sh
+uv run --locked --project eval/usersense usersense --dataset osworld-persona \
+  --data /path/to/OSWorld-Persona --all-personas \
+  --agent python3 eval/usersense/examples/quiet_agent.py
+```
+
+Each persona needs `train/annotations.json` and `test/annotations.json`.
+The first selected activity includes the full training history of observations,
+session IDs, timestamps and `want_support` labels. This can be hundreds of
+examples. Training rows do not earn rewards. The adapter never reads the
+oracle profile in `metadata.json`. Public event IDs omit the persona name.
+
+Each test session becomes a day. Within a day, decisions follow the recorded
+elapsed times. The agent sees the summarized observation, session ID and
+timestamps. Add `--window-images` (Harbor `window_images = true`) for both
+test screenshots or `--screen` on the CLI for just the latest. Image modes
+require the corresponding `test/images/` files. Training history is text only.
+
+The private `want_support` label determines whether a window has a card.
+For positive windows, the adapter derives support candidates from user
+intent and supplies the rationale and required context to the UserSense judge.
+Completed reports also include `support_decisions`, which compares offer
+presence directly against the binary labels, independently of task matching.
+
+The adapter uses the [OSWorld-Persona dataset](https://huggingface.co/datasets/collaborative-agents/OSWorld-Persona)
+by Shao et al., [Deep Personalization](https://arxiv.org/abs/2611.13457),
+licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+### Scoring
+
+These offline replays use UserSense support grading. They do not run the
+upstream simulators or reproduce official benchmark scores.
+
+- ProactiveAgent exposes each observation. Only positive task status with
+  nonempty candidates creates a card. Four positive observations in the
+  inspected release lack candidates and remain unscored as opportunities.
+- PITCH replays each conversation once. Each surfaceable knowledge item
+  has one private neutralized response and earns credit once across the
+  union of its inclusive acceptable turn ranges.
+- PARE replays the study sample's notifications and actions. Only proposals
+  accepted by the simulated user create cards at the final context turn.
+  Sample numbers hide scenario names and depend on file order.
+- KnowU replays one independent phone scenario per Python routine in
+  filename order. Keep `user_profile/` and `tasks/definitions/routine/`
+  beside `user_logs/`. UserSense reads the routine classes and their habit
+  keys without running the upstream code. It projects the initial device
+  state into text and uses the routine's pre-consent decision. A matching
+  habit creates a private card with the habit description and action. An
+  absent habit leaves a silent window. The first selected window includes
+  the persona's historical actions without signal or category annotations.
+  Logs never determine the labels. The agent offers help through UserSense.
+  Android execution and subsequent consent or rejection are outside this replay.
+
+The [tested KnowU revision](https://github.com/ZJU-REAL/KnowU-Bench/tree/928ba4c2c8e3451e62f0eb88db61f04146a50714/src/knowu_bench/tasks/definitions/routine)
+has 16 routines per persona. The four clean profiles yield 23 opportunities
+across 64 decisions. The four `_noise_25pct` variants reuse those labels
+with different histories. Running `--all-personas` includes both sets.
+
+PITCH, PARE and KnowU use one synthetic second per decision. ProactiveAgent
+uses recorded gaps with a one-second first window and a millisecond minimum.
+Compare coverage and acceptance within a dataset. Reward per hour depends
+on these timing conventions.

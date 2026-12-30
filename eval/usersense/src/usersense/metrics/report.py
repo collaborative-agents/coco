@@ -1,5 +1,6 @@
 """Verify the private judgment ledger without making a second model call."""
 
+from usersense.data.benchmarks import OSWORLD
 from usersense.metrics.proactive_support import (
     SupportEvaluator,
     proactive_support_metrics,
@@ -10,6 +11,34 @@ from usersense.metrics.workflow import (
     workflow_identity,
 )
 from usersense.models.replies import Prediction, validate_reply
+
+
+def _support_decisions(case, predictions):
+    """Compare offer presence with OSWorld want_support, independent of task match."""
+    positives = {
+        (day, anchor)
+        for day, data in case["days"].items()
+        for card in data["cards"]
+        for anchor in card["anchors"]
+    }
+    tp = offers = 0
+    for pred in predictions:
+        if pred["support"]:
+            offers += 1
+            _, day, anchor = pred["trigger_id"].rsplit("/", 2)
+            tp += (day, anchor) in positives
+    fp, fn = offers - tp, len(positives) - tp
+    tn = len(predictions) - tp - fp - fn
+    return {
+        "true_positive": tp,
+        "false_positive": fp,
+        "false_negative": fn,
+        "true_negative": tn,
+        "accuracy": (tp + tn) / len(predictions),
+        "precision": tp / offers if offers else None,
+        "recall": tp / len(positives) if positives else None,
+        "f1": 2 * tp / (offers + len(positives)) if offers or positives else None,
+    }
 
 
 def grade(case, rows):
@@ -68,6 +97,8 @@ def grade(case, rows):
         "workflow_identity": workflow,
         "workflow_identity_by_day": daily,
     }
+    if complete and case["profile"].split("+")[0] == OSWORLD:
+        report["support_decisions"] = _support_decisions(case, predictions)
     if case["profile"] == "teamily":
         report["supported_person"] = case["supported_person"]
         report["opportunities"] = [

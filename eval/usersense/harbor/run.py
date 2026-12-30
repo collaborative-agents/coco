@@ -32,7 +32,10 @@ def main():
     parser.add_argument("--window-images", action="store_true", default=None)
     parser.add_argument("--reuse-task", type=Path)
     parser.add_argument("--agent", choices=AGENTS)
-    parser.add_argument("--policy", choices=["baseline", "selective", "evidence"])
+    parser.add_argument(
+        "--policy",
+        choices=["baseline", "selective", "evidence", "handoff", "coordination"],
+    )
     args = parser.parse_args()
     config = tomllib.loads(args.config.read_text())
     if set(config) & {"train_windows", "test_windows", "train_percent"}:
@@ -54,10 +57,13 @@ def main():
         parser.error(
             "Use boolean window_images and nonnegative integer max_queries_per_window"
         )
-    if policy not in ("baseline", "selective", "evidence") or (
-        agent != "sqlite" and policy != "baseline"
-    ):
-        parser.error("Choose a valid SQLite policy")
+    allowed = {"baseline"}
+    if agent == "sqlite":
+        allowed.update(("selective", "evidence"))
+    if agent == "sqlite-freehand" and dataset == "teamily":
+        allowed.update(("handoff", "coordination"))
+    if policy not in allowed:
+        parser.error(f"Unsupported policy {policy!r} for {agent} on {dataset}")
     env_file = ROOT / ".env"
     keys = dotenv_values(env_file)
 
@@ -102,7 +108,7 @@ def main():
     print(f"Harbor run directory: {run_dir}", flush=True)
     build(
         ROOT / config["data"],
-        config["persona"],
+        config.get("persona"),
         task,
         config.get("day"),
         dataset=dataset,

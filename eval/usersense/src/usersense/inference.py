@@ -6,7 +6,7 @@ import time
 import httpx
 
 
-def complete(endpoint, model, key, messages):
+def complete(endpoint, model, key, messages, *, max_completion_tokens=1500):
     for attempt in range(9):
         try:
             r = httpx.post(
@@ -16,7 +16,7 @@ def complete(endpoint, model, key, messages):
                 json={
                     "model": model,
                     "messages": messages,
-                    "max_completion_tokens": 1500,
+                    "max_completion_tokens": max_completion_tokens,
                     "response_format": {"type": "json_object"},
                 },
             )

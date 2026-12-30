@@ -5,6 +5,7 @@ import json
 from contextlib import ExitStack, closing
 
 from usersense.cli.jsonl import run_agent
+from usersense.data.benchmarks import OSWORLD, SINGLE_PERSONA
 from usersense.data.replay_store import ReplayStore
 from usersense.data.trajectory import prepare, with_media
 from usersense.env import UserSenseEnv
@@ -19,9 +20,14 @@ def run_persona(args, persona):
     config = None
     if args.task_judge_url:
         config = {"endpoint": args.task_judge_url, "model": args.task_judge_model}
+    day = args.day
+    if not day and not (
+        args.all_days or args.all_personas or args.dataset in (*SINGLE_PERSONA, OSWORLD)
+    ):
+        day = "day-1"
     case, events = prepare(
         subject,
-        None if args.all_days or args.all_personas else args.day or "day-1",
+        day,
         dataset=args.dataset,
         start_window=args.point or args.start_window,
         count=1 if args.point else args.count,

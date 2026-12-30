@@ -9,15 +9,18 @@ from pathlib import Path
 from statistics import mean
 
 from usersense.cli.persona import run_persona
+from usersense.data.benchmarks import DATASETS, OSWORLD, SINGLE_PERSONA
 from usersense.models.replies import AdapterError
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dataset", choices=("desktop", "teamily"), default="desktop")
+    parser.add_argument("--dataset", choices=DATASETS, default="desktop")
     parser.add_argument("--data", type=Path, required=True)
-    subjects = parser.add_mutually_exclusive_group(required=True)
-    subjects.add_argument("--persona")
+    subjects = parser.add_mutually_exclusive_group()
+    subjects.add_argument(
+        "--persona", help="Persona for desktop, Teamily, KnowU or OSWorld-Persona"
+    )
     subjects.add_argument("--all-personas", action="store_true")
     days = parser.add_mutually_exclusive_group()
     days.add_argument("--all-days", action="store_true")
@@ -45,6 +48,14 @@ def main():
     mode.add_argument("--preview", action="store_true")
     mode.add_argument("--agent", nargs=argparse.REMAINDER)
     args = parser.parse_args()
+    if args.dataset in SINGLE_PERSONA:
+        if args.persona is not None or args.all_personas:
+            parser.error(
+                f"{args.dataset} uses one persona. Omit persona flags and use --day to select a recording."
+            )
+        args.persona = args.dataset
+    elif not args.persona and not args.all_personas:
+        parser.error("Choose --persona or --all-personas")
     if args.sqlite_context and not args.trial_dir:
         parser.error("SQLite context requires --trial-dir")
     if args.point is not None and (args.point < 1 or args.count is not None):
@@ -61,13 +72,19 @@ def main():
         parser.error("Provide both --task-judge-url and --task-judge-model")
     try:
         if args.all_personas:
-            names = sorted(
-                p.name
-                for p in args.data.iterdir()
-                if (
-                    (p / "index.json").is_file()
-                    if args.dataset == "teamily"
-                    else any((p / d).is_dir() for d in ("simulation", "recording"))
+            names = (
+                sorted(p.stem for p in args.data.glob("*.json"))
+                if args.dataset == "knowu"
+                else sorted(
+                    p.name
+                    for p in args.data.iterdir()
+                    if (
+                        (p / "index.json").is_file()
+                        if args.dataset == "teamily"
+                        else (p / "test/annotations.json").is_file()
+                        if args.dataset == OSWORLD
+                        else any((p / d).is_dir() for d in ("simulation", "recording"))
+                    )
                 )
             )
             if not names:
