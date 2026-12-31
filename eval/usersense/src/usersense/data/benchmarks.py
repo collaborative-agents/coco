@@ -17,12 +17,22 @@ def _sources(subject, dataset):
     if subject.name != dataset:
         raise ValueError(f"{dataset} uses one persona. Select a recording by day.")
     if dataset == "pare":
-        import pyarrow.parquet as pq
-
-        return pq.read_table(
-            root / "human_study_v1.parquet",
-            columns=["context_json", "user_agent_decision", "agent_proposal"],
-        ).to_pylist()
+        manifest = root / "full.txt"
+        if not manifest.is_file():
+            raise ValueError(
+                f"Missing {manifest}. Run scripts/export_pare.py in the PARE environment first."
+            )
+        ids = manifest.read_text().splitlines()
+        rows = [
+            json.loads(line) for line in (root / "full.jsonl").read_text().splitlines()
+        ]
+        if (
+            len(ids) != 143
+            or len(set(ids)) != 143
+            or [r["scenario_id"] for r in rows] != ids
+        ):
+            raise ValueError("Expected all 143 PARE scenarios in full.txt order")
+        return rows
     if dataset == "pitch":
         groups = defaultdict(list)
         for row in json.loads((root / "pitch-benchmark-data.json").read_text()):
@@ -93,14 +103,18 @@ def _pitch(items):
 
 
 def _pare(row):
-    turns = json.loads(row["context_json"])["turns"]
-    activities = [
-        (i, {"notifications": t["notifications"], "actions": t["actions"]})
-        for i, t in enumerate(turns, 1)
-    ]
-    cards = []
-    if row["user_agent_decision"] is True:
-        cards.append(_card([len(turns)], [row["agent_proposal"]]))
+    activities, cards = [], []
+    for i, window in enumerate(row["windows"], 1):
+        time = window["time"]
+        if not window["events"] or (activities and time <= activities[-1][0]):
+            raise ValueError(f"Invalid PARE window {i} in {row['scenario_id']}")
+        # Only observable app activity is public. Even the scenario name can
+        # disclose the intended intervention.
+        activities.append((time, {"events": window["events"]}))
+        for proposal in window["proposals"]:
+            cards.append({**_card([i], [proposal]), "source": row["scenario_id"]})
+    if not cards:
+        raise ValueError(f"Missing reference proposals in {row['scenario_id']}")
     return activities, cards
 
 

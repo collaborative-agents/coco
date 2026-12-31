@@ -92,11 +92,11 @@ uv run --locked --project eval/usersense usersense --dataset proactiveagent \
   --agent python3 eval/usersense/examples/quiet_agent.py
 ```
 
-| Dataset | Data directory within checkout | Day order |
+| Dataset | Data directory | Day order |
 |---|---|---|
 | [proactiveagent](https://github.com/thunlp/ProactiveAgent) | `dataset/test_data` | 12 traces in filename order |
 | [pitch](https://github.com/Social-Futures-Lab/pitch) | `data` | 35 conversations in order of first appearance in the JSON |
-| [pare](https://github.com/deepakn97/pare) | `data/samples` | 50 samples in Parquet row order |
+| [pare](https://github.com/deepakn97/pare) | UserSense export directory (below) | 143 scenarios in `data/splits/full.txt` order |
 | [osworld-persona](https://huggingface.co/datasets/collaborative-agents/OSWorld-Persona) | Dataset root containing the four persona directories | 32 test sessions per persona in order of first appearance |
 | [knowu](https://github.com/ZJU-REAL/KnowU-Bench) | `src/knowu_bench/user_logs` | One day per profile variant |
 
@@ -111,6 +111,45 @@ For KnowU, select a profile with `--persona developer` or run every profile
 variant with `--all-personas`. Use `--preview` in place of the agent to inspect
 public events. Each dataset supplies its own modality and activity source.
 Desktop media and workflow references are unavailable.
+
+### PARE full split
+
+Build the data once in a separate [PARE checkout](https://github.com/deepakn97/pare/tree/261149914a9e9dcacb12de620575c691d50e3c2e).
+Run the following from the Coco root. The tested build used Python 3.12,
+PARE revision `2611499` and Meta-ARE revision `b36de24`. The Polars pin
+keeps its Python files compatible with the simulator's Polars LTS package.
+
+```sh
+pare=/path/to/pare
+output="$PWD/logs/usersense/pare-full"
+uv sync --project "$pare" --no-dev --python 3.12
+uv pip install --python "$pare/.venv/bin/python" --reinstall 'polars==1.33.1' 'graphql-core==3.2.15'
+"$pare/.venv/bin/python" eval/usersense/scripts/export_pare.py "$output"
+uv run --locked --project eval/usersense usersense --dataset pare \
+  --data "$output" --agent python3 eval/usersense/examples/quiet_agent.py
+```
+
+The exporter requires a new output directory. It runs PARE's scripted
+reference solution for each scenario without model calls, checks each
+scenario validator and writes `full.txt` and `full.jsonl`. Point Harbor
+`data` at this directory with `dataset = "pare"`. The loader checks coverage
+and order against the manifest. The 50-row study sample is no longer used.
+
+UserSense replays environment events and reference agent app operations
+with their arguments, results and any errors. Each second with new activity
+up to the last offer is a window. Repeated reminder polls are suppressed.
+The exporter pairs each scripted acceptance with the proposal it depends
+on. It assigns that offer to the latest activity window at or before the
+proposal, including reminders due in the same second. The agent never sees
+scenario names, proposal messages or scripted replies in the input stream.
+The scripted trajectory continues independently of the replay agent's decisions.
+
+This produces 147 accepted reference offers across 143 scenarios in the
+tested release. **Timing is an offline approximation.** A window without an
+anchored offer has no creditable task under UserSense. PARE supplies no
+explicit rejection label for those windows. The reference validator can
+pass despite individual app errors. These remain visible in the event's
+`error` field.
 
 ### OSWorld-Persona
 
@@ -158,9 +197,6 @@ upstream simulators or reproduce official benchmark scores.
 - PITCH replays each conversation once. Each surfaceable knowledge item
   has one private neutralized response and earns credit once across the
   union of its inclusive acceptable turn ranges.
-- PARE replays the study sample's notifications and actions. Only proposals
-  accepted by the simulated user create cards at the final context turn.
-  Sample numbers hide scenario names and depend on file order.
 - KnowU replays one independent phone scenario per Python routine in
   filename order. Keep `user_profile/` and `tasks/definitions/routine/`
   beside `user_logs/`. UserSense reads the routine classes and their habit
@@ -177,7 +213,7 @@ has 16 routines per persona. The four clean profiles yield 23 opportunities
 across 64 decisions. The four `_noise_25pct` variants reuse those labels
 with different histories. Running `--all-personas` includes both sets.
 
-PITCH, PARE and KnowU use one synthetic second per decision. ProactiveAgent
-uses recorded gaps with a one-second first window and a millisecond minimum.
+PITCH and KnowU use one synthetic second per decision. ProactiveAgent
+and PARE use recorded gaps with a one-second first window and a millisecond minimum.
 Compare coverage and acceptance within a dataset. Reward per hour depends
 on these timing conventions.

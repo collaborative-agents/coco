@@ -6,8 +6,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import pyarrow as pa
-import pyarrow.parquet as pq
 from usersense.data.episode import prepare
 from usersense.data.trajectory import with_media
 from usersense.env import UserSenseEnv
@@ -166,22 +164,37 @@ class Benchmarks(unittest.TestCase):
         )
 
     def test_pare(self):
-        context = json.dumps(
-            {"turns": [{"notifications": [], "actions": [], "extra": "secret"}]}
-        )
+        ids = [f"secret-{i}" for i in range(143)]
+        (self.root / "full.txt").write_text("\n".join(ids))
         rows = [
-            {
-                "context_json": context,
-                "user_agent_decision": accepted,
-                "agent_proposal": "secret",
-            }
-            for accepted in (True, False)
+            json.dumps(
+                {
+                    "scenario_id": name,
+                    "windows": [
+                        {"time": 5, "events": [{"app": "Messages"}], "proposals": []},
+                        {
+                            "time": 8,
+                            "events": [{"app": "Contacts"}],
+                            "proposals": ["secret offer"],
+                        },
+                    ],
+                }
+            )
+            for name in ids
         ]
-        pq.write_table(pa.Table.from_pylist(rows), self.root / "human_study_v1.parquet")
+        path = self.root / "full.jsonl"
+        path.write_text("\n".join(rows))
         case, events = prepare(self.root / "pare", dataset="pare")
-        self.assertEqual(case["days"]["day-1"]["cards"][0]["candidates"], ["secret"])
-        self.assertEqual([len(d["cards"]) for d in case["days"].values()], [1, 0])
+        self.assertEqual(len(case["days"]), 143)
+        self.assertEqual(len(events), 286)
+        self.assertEqual(events[1]["at_ms"], 4000)
         self.assertNotIn("secret", json.dumps(events))
+        self.assertEqual(case["days"]["day-143"]["cards"][0]["source"], ids[-1])
+        cards, _ = self.replay("pare", "pare", day="day-1", count=1)
+        self.assertEqual(cards, [])
+        path.write_text("\n".join(rows[:-1]))
+        with self.assertRaisesRegex(ValueError, "143 PARE"):
+            prepare(self.root / "pare", dataset="pare")
 
     def test_knowu_routine_labels(self):
         package = self.root
