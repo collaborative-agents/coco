@@ -60,3 +60,6 @@ records_debug*/
 
 exp/
 profiling/
+
+# Local UserSense experiments
+/eval/usersense/experiments/teamily/
